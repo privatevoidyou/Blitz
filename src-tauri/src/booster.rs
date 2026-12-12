@@ -31,10 +31,8 @@ use windows::Win32::System::ProcessStatus::{
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, IsProcessCritical, OpenProcess,
-    OpenProcessToken, ProcessMemoryPriority, QueryFullProcessImageNameW, SetProcessInformation,
-    TerminateProcess, MEMORY_PRIORITY_BELOW_NORMAL, MEMORY_PRIORITY_INFORMATION,
-    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
-    PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+    OpenProcessToken, QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
@@ -47,8 +45,9 @@ const GRACEFUL_WAIT: Duration = Duration::from_secs(5);
 const GRACEFUL_POLL: Duration = Duration::from_millis(120);
 const MAX_CACHE_ENTRIES: usize = 300;
 
-/// 始终受保护的系统 / 安全 / 桌面壳核心进程名（小写，不含 .exe）
+/// 始终受保护的系统 / 安全 / 音频 / 驱动 / 输入法 / 桌面壳核心进程名（小写，不含 .exe）
 const PROTECTED_STEMS: &[&str] = &[
+    // Windows 内核与会话基础
     "system",
     "idle",
     "registry",
@@ -66,13 +65,6 @@ const PROTECTED_STEMS: &[&str] = &[
     "explorer",
     "fontdrvhost",
     "sihost",
-    "ctfmon",
-    "msmpeng",
-    "nissrv",
-    "securityhealthservice",
-    "securityhealthsystray",
-    "mpdefendercoreservice",
-    "audiodg",
     "conhost",
     "dllhost",
     "runtimebroker",
@@ -82,12 +74,12 @@ const PROTECTED_STEMS: &[&str] = &[
     "searchhost",
     "searchapp",
     "searchindexer",
-    "textinputhost",
     "logonui",
     "userinit",
     "spoolsv",
     "wmiprvse",
     "wudfhost",
+    "wudfcompanionhost",
     "lockapp",
     "applicationframehost",
     "systemsettingsbroker",
@@ -105,8 +97,163 @@ const PROTECTED_STEMS: &[&str] = &[
     "chxsmartscreen",
     "werfault",
     "werfaultsecure",
+    "taskmgr",
+    "regedit",
+    "mmc",
+    "msiexec",
+    "tiworker",
+    "trustedinstaller",
+    "snippingtool",
+    "screensketch",
+    "pickerhost",
+    "credentialuibroker",
+    "consent",
+    "wlanext",
+    "gamebar",
+    "gamebarftserver",
+    // 系统安全防护与常见安全软件
+    "msmpeng",
+    "nissrv",
+    "securityhealthservice",
+    "securityhealthsystray",
+    "mpdefendercoreservice",
+    "sysdiag",
+    "usysdiag",
+    "hipsdaemon",
+    "hipstray",
+    "wsctrl",
+    "hrfw",
+    "avp",
+    "ekrn",
+    "egui",
+    "bdagent",
+    "zhudongfangyu",
+    "360tray",
+    "360sd",
+    // 音频 / 声卡 / 蓝牙音频 / DSP 驱动服务与托盘助手（绝不可杀或降级）
+    "audiodg",
+    "rtkauduservice64",
+    "rtkauduservice",
+    "ravcpl64",
+    "ravbg64",
+    "rtkngui64",
+    "realtekaudio",
+    "intelaudioservice",
+    "dtsapo4service",
+    "dtsaudio",
+    "dolbydax2trayicon",
+    "dolbydax3trayicon",
+    "dolbyaccess",
+    "dax3api",
+    "nahimicsvc32",
+    "nahimicsvc64",
+    "nahimic3",
+    "wavessvc64",
+    "wavesmaxxaudio",
+    "maxxaudio",
+    "fmapp",
+    "hpaudioanalytics",
+    "hpaudioswitch",
+    "bthudtask",
+    "bttray",
+    "btstackserver",
+    // 显卡 / 触控板 / 硬件热键驱动组件
+    "nvcontainer",
+    "nvdisplay.container",
+    "igcctray",
+    "igcc",
+    "igfxem",
+    "igfxhk",
+    "igfxtray",
+    "radeonsoftware",
+    "amdrsserv",
+    "cncmd",
+    "syntpenh",
+    "syntphelper",
+    "etdctrl",
+    "etdservice",
+    "hidmonitor",
+    "hpsystemeventutility",
+    "hpsystemeventutilityhost",
+    "hpcommrecovery",
+    "fnhotkeyutility",
+    // 系统与常用输入法（误杀会导致全系统无法打字）
+    "ctfmon",
+    "chsime",
+    "textinputhost",
+    "inputapp",
+    "tabtip",
+    "sogoucloud",
+    "sgtool",
+    "sgsmartassistant",
+    "weaselserver",
+    // 自身
     "cleaner",
     "cleara",
+];
+
+/// 受保护的输入法 / 音频 / 硬件驱动进程名前缀（小写，不含 .exe）
+const PROTECTED_STEM_PREFIXES: &[&str] = &[
+    "msime",
+    "sogouime",
+    "baiduime",
+    "qqpy",
+    "wetype",
+    "wechataime",
+    "iflyime",
+    "rtkaudu",
+    "dtsapo",
+    "dolbydax",
+    "nahimic",
+    "wavessvc",
+];
+
+/// 受保护的 Windows 内置能力与硬件驱动安装路径片段（小写，反斜杠归一化）
+const PROTECTED_PATH_HINTS: &[&str] = &[
+    r"\program files\windowsapps\microsoft.",
+    r"\program files\windowsapps\realtek",
+    r"\program files\windowsapps\dolby",
+    r"\program files\windowsapps\dts",
+    r"\program files\windowsapps\waves",
+    r"\program files\windowsapps\nahimic",
+    r"\program files\windowsapps\appup.intel",
+    r"\program files\windowsapps\nvidiacorp",
+    r"\program files\windowsapps\advancedmicrodevices",
+    r"\program files\windowsapps\synaptics",
+    r"\program files\windowsapps\elan",
+    r"\program files\windowsapps\ad2f1837.hpsystemeventutility",
+    r"\program files\windowsapps\ad2f1837.hpaudiocontrol",
+    r"\program files\realtek\",
+    r"\program files (x86)\realtek\",
+    r"\program files\intel\",
+    r"\program files\nvidia corporation\",
+    r"\program files\amd\",
+    r"\program files\synaptics\",
+    r"\program files\elantech\",
+    r"\program files\dolby\",
+    r"\program files\dts\",
+    r"\program files\waves\",
+    r"\program files\nahimic\",
+];
+
+/// 常见音视频播放与录屏程序名（整理后台内存时免打扰，防止播放卡顿或断音；用户仍可在应用列表主动勾选关闭）
+const MEDIA_TRIM_EXEMPT_STEMS: &[&str] = &[
+    "kugou",
+    "cloudmusic",
+    "qqmusic",
+    "spotify",
+    "kwmusic",
+    "foobar2000",
+    "potplayermini64",
+    "potplayermini",
+    "vlc",
+    "mpv",
+    "aimp",
+    "musicbee",
+    "applemusic",
+    "itunes",
+    "obs64",
+    "obs32",
 ];
 
 #[link(name = "kernel32")]
@@ -913,8 +1060,11 @@ fn protected_reason(
     if p.pid <= 4 || p.critical {
         return Some("系统关键进程");
     }
-    if PROTECTED_STEMS.contains(&exe_stem(&p.exe_name).as_str()) {
-        return Some("系统保护进程");
+    let stem = exe_stem(&p.exe_name);
+    if PROTECTED_STEMS.contains(&stem.as_str())
+        || PROTECTED_STEM_PREFIXES.iter().any(|pref| stem.starts_with(pref))
+    {
+        return Some("系统/驱动/输入法核心组件");
     }
     if p.session != Some(my_session) {
         return Some("系统服务/其他会话");
@@ -925,6 +1075,9 @@ fn protected_reason(
     let low = path.replace('/', "\\").to_ascii_lowercase();
     if low.is_empty() || low.starts_with(win_prefix) {
         return Some("Windows 系统组件");
+    }
+    if PROTECTED_PATH_HINTS.iter().any(|hint| low.contains(hint)) {
+        return Some("系统默认能力/硬件驱动组件");
     }
     None
 }
@@ -1005,6 +1158,7 @@ fn collect_verified_descendants(
     descendants
 }
 
+#[derive(Default)]
 struct WinInventory {
     visible: HashMap<u32, Vec<(isize, String, i64)>>,
     tray_hidden: HashMap<u32, Vec<(isize, String)>>,
@@ -1267,7 +1421,6 @@ pub fn scan_booster() -> BoosterSnapshot {
     }
 
     let mut groups = Vec::new();
-    let mut fg_member_pids = HashSet::new();
 
     for (key, list) in &by_key {
         let mut best_vis_title: Option<(i64, String)> = None;
@@ -1298,11 +1451,6 @@ pub fn scan_booster() -> BoosterSnapshot {
         }
         let kind = classify_group_kind(best_vis_title.is_some(), best_tray_title.is_some());
         let roots: Vec<u32> = list.iter().map(|p| p.pid).collect();
-        if kind == "foreground" {
-            for &r in &roots {
-                fg_member_pids.insert(r);
-            }
-        }
         let descs = if cfg.kill_tree && kind != "background" {
             collect_verified_descendants(&roots, &procs, &eligible_pids)
         } else {
@@ -1433,11 +1581,17 @@ pub fn scan_booster() -> BoosterSnapshot {
             .then_with(|| a.pid.cmp(&b.pid))
     });
 
+    let active_audio = query_active_audio_pids();
+    let trim_exempt = collect_trim_exempt_pids(&procs, &inv, &eligible_pids, &active_audio);
     let app_count = groups.iter().filter(|g| g.kind != "background").count();
     let bg_group_count = groups.iter().filter(|g| g.kind == "background").count();
-    let bg_count = eligible_pids
+    let bg_count = procs
         .iter()
-        .filter(|pid| !fg_member_pids.contains(pid) && !inv.visible.contains_key(pid))
+        .filter(|p| {
+            eligible_pids.contains(&p.pid)
+                && !trim_exempt.contains(&p.pid)
+                && p.working_set >= 4 * 1024 * 1024
+        })
         .count();
     let port_count = ports.len();
     let whitelist: Vec<String> = cfg.whitelist.iter().cloned().collect();
@@ -1457,6 +1611,149 @@ pub fn scan_booster() -> BoosterSnapshot {
 }
 
 // ======================= 内存瘦身、进程温和关闭与端口释放 =======================
+
+/// 实时探测正在向默认音频输出设备放音的进程 PID（WASAPI IAudioSessionManager2），
+/// 防止「整理后台」清空正在播放音乐/视频/语音通话的进程工作集导致断音或声卡驱动异常
+fn query_active_audio_pids() -> HashSet<u32> {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::{
+        eConsole, eMultimedia, eRender, AudioSessionStateActive, IAudioSessionControl2,
+        IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    let mut out = HashSet::new();
+    let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    // S_OK (0) / S_FALSE (1) 表示本线程新初始化 COM，退出时释放；RPC_E_CHANGED_MODE 表示已有 STA，直接使用且不反初始化
+    let should_uninit = hr.is_ok();
+    let _com = ComGuard(should_uninit);
+
+    let Ok(enumerator): Result<IMMDeviceEnumerator, _> =
+        (unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) })
+    else {
+        return out;
+    };
+
+    for role in [eConsole, eMultimedia] {
+        let Ok(dev) = (unsafe { enumerator.GetDefaultAudioEndpoint(eRender, role) }) else {
+            continue;
+        };
+        let Ok(mgr) = (unsafe { dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) }) else {
+            continue;
+        };
+        let Ok(sess_enum) = (unsafe { mgr.GetSessionEnumerator() }) else {
+            continue;
+        };
+        let Ok(count) = (unsafe { sess_enum.GetCount() }) else {
+            continue;
+        };
+        for i in 0..count {
+            let Ok(ctrl) = (unsafe { sess_enum.GetSession(i) }) else {
+                continue;
+            };
+            let Ok(state) = (unsafe { ctrl.GetState() }) else {
+                continue;
+            };
+            if state != AudioSessionStateActive {
+                continue;
+            }
+            if let Ok(c2) = ctrl.cast::<IAudioSessionControl2>() {
+                if let Ok(pid) = unsafe { c2.GetProcessId() } {
+                    if pid > 4 {
+                        out.insert(pid);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 计算「整理后台内存」时必须免打扰的 PID 集合：
+/// 1) 全部前台/托盘应用组及其同 exe 兄弟与子进程树（如 Chrome 音频/GPU/标签页、微信语音、代理软件等）
+/// 2) 正在放音的 WASAPI 音频会话进程及其父进程、同 exe 组与子进程
+/// 3) 常见音乐播放器/录屏软件，避免播放卡顿
+fn collect_trim_exempt_pids(
+    procs: &[ProcInfo],
+    inv: &WinInventory,
+    eligible_pids: &HashSet<u32>,
+    active_audio: &HashSet<u32>,
+) -> HashSet<u32> {
+    let by_pid: HashMap<u32, &ProcInfo> = procs.iter().map(|p| (p.pid, p)).collect();
+    let mut by_key: HashMap<String, Vec<u32>> = HashMap::new();
+    for p in procs {
+        if !eligible_pids.contains(&p.pid) {
+            continue;
+        }
+        if let Some(ref path) = p.path {
+            let k = path.replace('/', "\\").to_ascii_lowercase();
+            by_key.entry(k).or_default().push(p.pid);
+        }
+    }
+
+    let mut roots: Vec<u32> = Vec::new();
+    let mut exempt = HashSet::new();
+    let mut exempt_keys: HashSet<String> = HashSet::new();
+
+    for (k, pids) in &by_key {
+        let has_gui = pids
+            .iter()
+            .any(|pid| inv.visible.contains_key(pid) || inv.tray_hidden.contains_key(pid));
+        let is_media = pids
+            .first()
+            .and_then(|pid| by_pid.get(pid))
+            .map(|p| MEDIA_TRIM_EXEMPT_STEMS.contains(&exe_stem(&p.exe_name).as_str()))
+            .unwrap_or(false);
+        if has_gui || is_media {
+            exempt_keys.insert(k.clone());
+        }
+    }
+
+    for &apid in active_audio {
+        exempt.insert(apid);
+        roots.push(apid);
+        if let Some(p) = by_pid.get(&apid) {
+            if let Some(ref path) = p.path {
+                exempt_keys.insert(path.replace('/', "\\").to_ascii_lowercase());
+            }
+            if p.ppid > 4 {
+                exempt.insert(p.ppid);
+                roots.push(p.ppid);
+                if let Some(par) = by_pid.get(&p.ppid) {
+                    if let Some(ref path) = par.path {
+                        exempt_keys.insert(path.replace('/', "\\").to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+    }
+
+    for k in &exempt_keys {
+        if let Some(pids) = by_key.get(k) {
+            for &pid in pids {
+                if exempt.insert(pid) {
+                    roots.push(pid);
+                }
+            }
+        }
+    }
+
+    for desc in collect_verified_descendants(&roots, procs, eligible_pids) {
+        exempt.insert(desc);
+    }
+    exempt
+}
 
 fn enable_profile_privilege() -> bool {
     let mut tok = HANDLE::default();
@@ -1487,26 +1784,23 @@ fn enable_profile_privilege() -> bool {
     unsafe { AdjustTokenPrivileges(tok, false, Some(&tp), 0, None, None).is_ok() }
 }
 
+/// 安全温和的深度内存回收：仅释放「低优先级备用缓存页」（MemoryPurgeLowPriorityStandbyList = 5），
+/// 绝不调用会瞬间清空全机系统服务/音频驱动工作集的 MemoryEmptyWorkingSets (2) 或引发磁盘阻塞的 FlushModifiedList (3)
 fn run_deep_system_trim() -> bool {
     if !win::is_elevated() {
         return false;
     }
     let _ = enable_profile_privilege();
     const SYSTEM_MEMORY_LIST_INFORMATION: i32 = 80;
-    let mut any_ok = false;
-    for cmd in [2i32, 3i32, 5i32] {
-        let status = unsafe {
-            NtSetSystemInformation(
-                SYSTEM_MEMORY_LIST_INFORMATION,
-                &cmd as *const i32 as *const c_void,
-                4,
-            )
-        };
-        if status >= 0 {
-            any_ok = true;
-        }
-    }
-    any_ok
+    const MEMORY_PURGE_LOW_PRIORITY_STANDBY_LIST: i32 = 5;
+    let status = unsafe {
+        NtSetSystemInformation(
+            SYSTEM_MEMORY_LIST_INFORMATION,
+            &MEMORY_PURGE_LOW_PRIORITY_STANDBY_LIST as *const i32 as *const c_void,
+            4,
+        )
+    };
+    status >= 0
 }
 
 fn terminate_verified_pid(pid: u32, expected_created: u64) -> Result<bool, ()> {
@@ -1546,17 +1840,9 @@ fn is_pid_alive_same(pid: u32, expected_created: u64) -> bool {
     }
 }
 
-fn trim_single_process(
-    pid: u32,
-    expected_created: u64,
-    before_ws: u64,
-    demote_priority: bool,
-) -> Option<u64> {
-    let access = if demote_priority {
-        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA | PROCESS_SET_INFORMATION
-    } else {
-        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA
-    };
+/// 温和整理单个闲置进程的工作集（绝不降级其内存优先级，避免后续恢复使用时卡顿）
+fn trim_single_process(pid: u32, expected_created: u64, before_ws: u64) -> Option<u64> {
+    let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA;
     let h = unsafe { OpenProcess(access, false, pid) }.ok()?;
     let guard = OwnedHandle(h);
     if query_creation_time(guard.0) != Some(expected_created) {
@@ -1565,17 +1851,6 @@ fn trim_single_process(
     unsafe {
         if EmptyWorkingSet(guard.0).is_err() {
             return None;
-        }
-        if demote_priority {
-            let info = MEMORY_PRIORITY_INFORMATION {
-                MemoryPriority: MEMORY_PRIORITY_BELOW_NORMAL,
-            };
-            let _ = SetProcessInformation(
-                guard.0,
-                ProcessMemoryPriority,
-                &info as *const _ as *const c_void,
-                std::mem::size_of::<MEMORY_PRIORITY_INFORMATION>() as u32,
-            );
         }
     }
     let (_, after_ws) = query_proc_memory(guard.0);
@@ -1611,7 +1886,7 @@ pub fn trim_group_memory(key: &str) -> Result<String, String> {
             label = friendly_app_name(Some(path), &p.exe_name);
         }
         if let Some(ct) = p.created_100ns {
-            if let Some(delta) = trim_single_process(p.pid, ct, p.working_set, false) {
+            if let Some(delta) = trim_single_process(p.pid, ct, p.working_set) {
                 trimmed += 1;
                 saved = saved.saturating_add(delta);
             }
@@ -1970,11 +2245,13 @@ pub fn run_boost(
     let mut trimmed_procs = 0usize;
     let mut trimmed_bytes = 0u64;
     if trim_bg {
+        let active_audio = query_active_audio_pids();
+        let trim_exempt = collect_trim_exempt_pids(&procs, &inv, &eligible_pids, &active_audio);
         for p in &procs {
             if !eligible_pids.contains(&p.pid)
                 || selected_pid_set.contains(&p.pid)
                 || retained_pids.contains(&p.pid)
-                || inv.visible.contains_key(&p.pid)
+                || trim_exempt.contains(&p.pid)
             {
                 continue;
             }
@@ -1982,7 +2259,7 @@ pub fn run_boost(
             if p.working_set < 4 * 1024 * 1024 {
                 continue;
             }
-            if let Some(saved) = trim_single_process(p.pid, ct, p.working_set, true) {
+            if let Some(saved) = trim_single_process(p.pid, ct, p.working_set) {
                 trimmed_procs += 1;
                 trimmed_bytes = trimmed_bytes.saturating_add(saved);
             }
@@ -2076,6 +2353,54 @@ mod tests {
         other_sess.session = Some(2);
         assert!(is_protected_core(&other_sess, &self_fam, 1, wp));
         assert!(!is_protected_core(&fake_proc(204, 100, "demo.exe", Some(r"D:\Apps\demo.exe"), 1), &self_fam, 1, wp));
+
+        // 音频驱动、输入法、触控板与 Windows 内置能力必须全程受保护（即使在 Session 1 且位于 C:\Windows 外）
+        assert!(is_protected_core(
+            &fake_proc(205, 100, "RtkAudUService64.exe", Some(r"C:\Program Files\Realtek\Audio\HDA\RtkAudUService64.exe"), 1),
+            &self_fam,
+            1,
+            wp
+        ));
+        assert!(is_protected_core(
+            &fake_proc(206, 100, "SogouIME.exe", Some(r"D:\IME\SogouIME.exe"), 1),
+            &self_fam,
+            1,
+            wp
+        ));
+        assert!(is_protected_core(
+            &fake_proc(207, 100, "ScreenSketch.exe", Some(r"C:\Program Files\WindowsApps\Microsoft.ScreenSketch_11.0\ScreenSketch.exe"), 1),
+            &self_fam,
+            1,
+            wp
+        ));
+        assert!(is_protected_core(
+            &fake_proc(208, 100, "DtsApo4Service.exe", Some(r"C:\Program Files\DTS\DtsApo4Service.exe"), 1),
+            &self_fam,
+            1,
+            wp
+        ));
+    }
+
+    #[test]
+    fn trim_exempt_protects_foreground_children_and_active_audio() {
+        let procs = vec![
+            fake_proc(10, 1, "chrome.exe", Some(r"C:\Program Files\Google\Chrome\chrome.exe"), 100),
+            fake_proc(11, 10, "chrome.exe", Some(r"C:\Program Files\Google\Chrome\chrome.exe"), 110),
+            fake_proc(12, 10, "audio_helper.exe", Some(r"D:\Tools\audio_helper.exe"), 120),
+            fake_proc(20, 1, "player.exe", Some(r"D:\Apps\player.exe"), 100),
+            fake_proc(30, 1, "idle_bg.exe", Some(r"D:\Apps\idle_bg.exe"), 100),
+        ];
+        let eligible: HashSet<u32> = [10, 11, 12, 20, 30].into_iter().collect();
+        let mut inv = WinInventory::default();
+        inv.visible.insert(10, vec![(1, "Chrome".into(), 1000)]);
+        let active_audio: HashSet<u32> = [20].into_iter().collect();
+
+        let exempt = collect_trim_exempt_pids(&procs, &inv, &eligible, &active_audio);
+        assert!(exempt.contains(&10), "前台主进程免整理");
+        assert!(exempt.contains(&11), "前台同 exe 音频/GPU 子进程免整理");
+        assert!(exempt.contains(&12), "前台子进程树免整理");
+        assert!(exempt.contains(&20), "正在放音的音频会话进程免整理");
+        assert!(!exempt.contains(&30), "纯闲置后台进程允许温和整理");
     }
 
     #[test]

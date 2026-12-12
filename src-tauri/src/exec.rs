@@ -149,8 +149,24 @@ const SYS_VOLUME_FORBIDDEN: &[&str] = &[
     "windows\\policydefinitions",
     "windows\\assembly",
     "windows\\drivers",
+    "windows\\inf",
+    "windows\\fonts",
+    "windows\\ime",
+    "windows\\inputmethod",
+    "windows\\speech",
+    "windows\\speech_onecore",
+    "windows\\media",
+    "windows\\globalization",
+    "windows\\resources",
+    "windows\\systemapps",
+    "windows\\systemresources",
+    "windows\\immersivecontrolpanel",
+    "windows\\microsoft.net",
+    "windows\\security",
     "programdata\\package cache",
     "programdata\\microsoft\\windows defender",
+    "programdata\\microsoft\\crypto",
+    "programdata\\microsoft\\windows\\systemdata",
     "program files\\windowsapps",
     "program files\\windows defender",
 ];
@@ -596,6 +612,11 @@ mod tests {
         assert!(forbidden_reason(r"C:\Windows\System32\ntdll.dll").is_some());
         assert!(forbidden_reason(r"C:\Windows\WinSxS\abc").is_some());
         assert!(forbidden_reason(r"C:\Windows\Panther\unattend.xml").is_some());
+        assert!(forbidden_reason(r"C:\Windows\INF\hdxrt.inf").is_some());
+        assert!(forbidden_reason(r"C:\Windows\Fonts\segoeui.ttf").is_some());
+        assert!(forbidden_reason(r"C:\Windows\IME\imjp\dict.dat").is_some());
+        assert!(forbidden_reason(r"C:\Windows\Media\chimes.wav").is_some());
+        assert!(forbidden_reason(r"C:\Windows\SystemApps\ShellExperienceHost\app.dll").is_some());
         assert!(forbidden_reason(r"D:\$Recycle.Bin\item").is_some());
         assert!(forbidden_reason(r"E:\System Volume Information\x").is_some());
         assert!(forbidden_reason(r"C:\pagefile.sys").is_some());

@@ -497,7 +497,7 @@ export function BoosterView({
                 className={`boost-pill ${snap.config.trimMemory ? 'on' : ''}`}
                 disabled={boosting}
                 onClick={() => patchCfg({ trimMemory: !snap.config.trimMemory })}
-                title={`加速时同时整理 ${snap.bgCount} 个无窗口后台进程工作集，不关闭程序`}
+                title={`加速时温和整理 ${snap.bgCount} 个纯闲置后台进程，自动跳过前台/托盘应用、正在放音的音频进程与系统驱动`}
               >
                 <i aria-hidden="true" />
                 <span>整理后台 ({snap.bgCount})</span>
@@ -519,7 +519,7 @@ export function BoosterView({
                 onClick={() => patchCfg({ deepTrim: !snap.config.deepTrim })}
                 title={
                   snap.elevated
-                    ? '管理员深度回收：清空系统工作集、写出已修改页并释放低优先级备用页'
+                    ? '安全回收系统低优先级备用缓存页（Standby List），绝不打断音频播放与系统服务'
                     : '需要管理员权限'
                 }
               >

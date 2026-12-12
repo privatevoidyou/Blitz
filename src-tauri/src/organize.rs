@@ -520,12 +520,46 @@ fn is_safe_single_filename(name: &str) -> bool {
         && !name.ends_with('.')
 }
 
+/// 系统默认安全/音频/输入法/触控板关键启动项（禁止通过启动项管理误关）
+fn protected_startup_reason(name: &str, command: &str) -> Option<&'static str> {
+    let n = name.to_ascii_lowercase();
+    let c = command.replace('/', "\\").to_ascii_lowercase();
+    const HINTS: &[(&str, &str)] = &[
+        ("securityhealth", "Windows 安全中心托盘组件，禁止关闭"),
+        ("windows defender", "Windows 安全防护组件，禁止关闭"),
+        ("rtkauduservice", "Realtek 声卡音频核心服务，关闭会导致音频异常"),
+        ("ravcpl", "Realtek 音频控制组件，关闭可能导致声卡异常"),
+        ("realtek", "Realtek 声卡/驱动组件，保守禁止关闭"),
+        ("intelaudioservice", "Intel 智音音频服务，关闭会导致无声"),
+        ("dtsapo", "DTS 音频驱动组件，保守禁止关闭"),
+        ("dolbydax", "Dolby 音频驱动组件，保守禁止关闭"),
+        ("wavessvc", "Waves 音频驱动组件，保守禁止关闭"),
+        ("nahimic", "Nahimic 音频驱动组件，保守禁止关闭"),
+        ("syntpenh", "Synaptics 触控板核心驱动，关闭会导致触控板失效"),
+        ("etdctrl", "ELAN 触控板核心驱动，关闭会导致触控板失效"),
+        ("ctfmon", "Windows 输入法与文本服务，关闭会导致无法切换输入法"),
+        ("hpsystemeventutility", "系统硬件热键与基础事件服务，保守禁止关闭"),
+    ];
+    for (needle, reason) in HINTS {
+        if n.contains(needle) || c.contains(needle) {
+            return Some(reason);
+        }
+    }
+    None
+}
+
 pub fn set_startup_enabled_local(id: &str, enabled: bool) -> Result<StartupItem, String> {
     // 严格只允许操作当前真实枚举到的启动项，绝不直接拼接用户传入文本到路径
     let matched = list_startup_items()
         .into_iter()
         .find(|x| x.id == id)
         .ok_or_else(|| "找不到对应的开机启动项（可能已被移除）".to_string())?;
+
+    if !enabled {
+        if let Some(reason) = protected_startup_reason(&matched.name, &matched.command) {
+            return Err(format!("安全保护：{}", reason));
+        }
+    }
 
     let parts: Vec<&str> = matched.id.splitn(3, ':').collect();
     if parts.len() != 3 {
@@ -1504,5 +1538,13 @@ mod tests {
         assert_eq!(tree.total_bytes, 8192);
         assert_eq!(tree.children.len(), 1);
         let _ = crate::util::safe_remove_dir_no_follow(&dir);
+    }
+
+    #[test]
+    fn startup_guard_protects_audio_security_and_ime() {
+        assert!(protected_startup_reason("SecurityHealth", r"%windir%\system32\SecurityHealthSystray.exe").is_some());
+        assert!(protected_startup_reason("RtkAudUService", r"C:\Windows\System32\RtkAudUService64.exe").is_some());
+        assert!(protected_startup_reason("Touchpad", r"C:\Program Files\Synaptics\SynTPEnh.exe").is_some());
+        assert!(protected_startup_reason("Steam", r"D:\Steam\steam.exe -silent").is_none());
     }
 }

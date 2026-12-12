@@ -968,7 +968,7 @@ export function SettingsPage() {
                   <h3>关于 Cleara</h3>
                   <div className="kv">
                     <span>版本</span>
-                    <b>0.4.0</b>
+                    <b>0.4.1</b>
                   </div>
                   <div className="kv">
                     <span>定位</span>
