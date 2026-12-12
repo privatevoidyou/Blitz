@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Frontend build & caches
+dist/
+tsconfig.tsbuildinfo
+*.tsbuildinfo
+
+# Rust / Tauri build outputs
+src-tauri/target/
+src-tauri/gen/
+
+# Logs & local notes
+logs/
+*.log
+HANDOVER.md
+launch-cleaner.bat
+
+# OS / IDE artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

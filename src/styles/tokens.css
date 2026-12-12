@@ -1,0 +1,328 @@
+/* 默认主题：方案 A · 晨雾瓷白（macOS Frosted Light） */
+:root,
+:root[data-theme='frost-light'] {
+  --bg-canvas:
+    radial-gradient(62% 58% at 14% 18%, #d7e3f1 0%, transparent 72%),
+    radial-gradient(54% 52% at 86% 20%, #ebe3da 0%, transparent 70%),
+    radial-gradient(60% 56% at 54% 92%, #dde6ec 0%, transparent 74%),
+    #e8ecf1;
+  --w-bg: rgba(247, 248, 250, 0.72);
+  --w-side: rgba(238, 241, 246, 0.56);
+  --w-main: rgba(255, 255, 255, 0.68);
+  --w-sheet: rgba(255, 255, 255, 0.86);
+  --w-recess: rgba(15, 23, 42, 0.025);
+  --w-chat: rgba(244, 246, 249, 0.58);
+  --w-pop: rgba(252, 253, 255, 0.99);
+  --w-mask: rgba(15, 23, 42, 0.28);
+  --w-border: rgba(15, 23, 42, 0.095);
+  --w-hair: rgba(15, 23, 42, 0.068);
+  --w-inner-top: rgba(255, 255, 255, 0.90);
+  --w-nav-on: rgba(255, 255, 255, 0.92);
+  --w-nav-on-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 0 0 1px rgba(15, 23, 42, 0.05);
+  --w-hover: rgba(15, 23, 42, 0.036);
+  --w-selected: rgba(15, 23, 42, 0.045);
+  --w-fg: #14171f;
+  --w-fg2: #4f5666;
+  --w-fg3: #838a9b;
+  --w-cta-bg: #16181d;
+  --w-cta-fg: #ffffff;
+  --w-cta-hover: #272b34;
+  --w-btn-bg: rgba(255, 255, 255, 0.76);
+  --w-btn-hover: rgba(255, 255, 255, 0.96);
+  --w-btn-bd: rgba(15, 23, 42, 0.095);
+  --w-cb-on: #16181d;
+  --w-cb-fg: #ffffff;
+  --w-cb-bd: rgba(15, 23, 42, 0.24);
+  --w-bar-track: rgba(15, 23, 42, 0.085);
+  --w-bar-fill: #1f2430;
+  --w-switch-off: rgba(15, 23, 42, 0.16);
+  --w-switch-on: #16181d;
+  --w-switch-knob: #ffffff;
+  --w-msg-ai: rgba(255, 255, 255, 0.84);
+  --w-msg-me: #16181d;
+  --w-msg-me-fg: #ffffff;
+  --w-inp: rgba(255, 255, 255, 0.86);
+  --w-inp-focus: rgba(22, 24, 29, 0.16);
+  --w-option-bg: #ffffff;
+  --w-safe: #15803d;
+  --w-safe-bg: rgba(22, 163, 74, 0.095);
+  --w-info: #1d4ed8;
+  --w-info-bg: rgba(37, 99, 235, 0.085);
+  --w-warn: #b45309;
+  --w-warn-bg: rgba(217, 119, 6, 0.105);
+  --w-bad: #b91c1c;
+  --w-bad-bg: rgba(220, 38, 38, 0.095);
+  --w-danger-bg: #dc2626;
+  --w-danger-fg: #ffffff;
+  --w-pill-bg: rgba(15, 23, 42, 0.052);
+  --w-accent-num: #14171f;
+  --w-badge-bg: #16181d;
+  --w-badge-fg: #ffffff;
+  --w-blur: blur(42px) saturate(165%);
+  --w-pop-shadow: 0 20px 52px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
+  --w-scroll: rgba(15, 23, 42, 0.14);
+  --w-scroll-hover: rgba(15, 23, 42, 0.26);
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI Variable', 'PingFang SC', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, ui-monospace, monospace;
+}
+
+/* 方案 B · 曜石烟熏（Raycast / Linear Smoked Dark） */
+:root[data-theme='smoked-dark'] {
+  --bg-canvas:
+    radial-gradient(58% 54% at 18% 16%, rgba(88, 96, 122, 0.28) 0%, transparent 68%),
+    radial-gradient(52% 48% at 84% 82%, rgba(92, 84, 108, 0.24) 0%, transparent 68%),
+    #0a0b0e;
+  --w-bg: rgba(20, 21, 25, 0.78);
+  --w-side: rgba(16, 17, 20, 0.62);
+  --w-main: rgba(23, 24, 29, 0.64);
+  --w-sheet: rgba(255, 255, 255, 0.032);
+  --w-recess: rgba(0, 0, 0, 0.20);
+  --w-chat: rgba(17, 18, 22, 0.64);
+  --w-pop: rgba(24, 25, 30, 0.99);
+  --w-mask: rgba(0, 0, 0, 0.56);
+  --w-border: rgba(255, 255, 255, 0.088);
+  --w-hair: rgba(255, 255, 255, 0.062);
+  --w-inner-top: rgba(255, 255, 255, 0.08);
+  --w-nav-on: rgba(255, 255, 255, 0.088);
+  --w-nav-on-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --w-hover: rgba(255, 255, 255, 0.038);
+  --w-selected: rgba(255, 255, 255, 0.055);
+  --w-fg: #f2f3f5;
+  --w-fg2: #a2a7b4;
+  --w-fg3: #6a707e;
+  --w-cta-bg: #f2f3f5;
+  --w-cta-fg: #0d0e11;
+  --w-cta-hover: #ffffff;
+  --w-btn-bg: rgba(255, 255, 255, 0.052);
+  --w-btn-hover: rgba(255, 255, 255, 0.095);
+  --w-btn-bd: rgba(255, 255, 255, 0.09);
+  --w-cb-on: #f2f3f5;
+  --w-cb-fg: #0d0e11;
+  --w-cb-bd: rgba(255, 255, 255, 0.26);
+  --w-bar-track: rgba(255, 255, 255, 0.085);
+  --w-bar-fill: #d8dbe2;
+  --w-switch-off: rgba(255, 255, 255, 0.16);
+  --w-switch-on: #f2f3f5;
+  --w-switch-knob: #14161b;
+  --w-msg-ai: rgba(255, 255, 255, 0.044);
+  --w-msg-me: rgba(255, 255, 255, 0.13);
+  --w-msg-me-fg: #f5f6f8;
+  --w-inp: rgba(255, 255, 255, 0.046);
+  --w-inp-focus: rgba(255, 255, 255, 0.18);
+  --w-option-bg: #181a20;
+  --w-safe: #4ade80;
+  --w-safe-bg: rgba(74, 222, 128, 0.11);
+  --w-info: #93c5fd;
+  --w-info-bg: rgba(147, 197, 253, 0.11);
+  --w-warn: #fbbf24;
+  --w-warn-bg: rgba(251, 191, 36, 0.11);
+  --w-bad: #fca5a5;
+  --w-bad-bg: rgba(248, 113, 113, 0.13);
+  --w-danger-bg: #dc2626;
+  --w-danger-fg: #ffffff;
+  --w-pill-bg: rgba(255, 255, 255, 0.058);
+  --w-accent-num: #f5f6f8;
+  --w-badge-bg: rgba(255, 255, 255, 0.15);
+  --w-badge-fg: #f2f3f5;
+  --w-blur: blur(44px) saturate(135%);
+  --w-pop-shadow: 0 28px 72px rgba(0, 0, 0, 0.64), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --w-scroll: rgba(255, 255, 255, 0.14);
+  --w-scroll-hover: rgba(255, 255, 255, 0.26);
+}
+
+/* 方案 C · 暖沙纸雾（Minimal Warm Frost + 克制赤橙点缀） */
+:root[data-theme='warm-sand'] {
+  --bg-canvas:
+    radial-gradient(60% 56% at 16% 18%, #e9dfd3 0%, transparent 70%),
+    radial-gradient(52% 52% at 86% 24%, #e2e4e0 0%, transparent 70%),
+    radial-gradient(58% 56% at 50% 94%, #ede2d6 0%, transparent 72%),
+    #e8e4de;
+  --w-bg: rgba(251, 249, 246, 0.74);
+  --w-side: rgba(244, 240, 234, 0.58);
+  --w-main: rgba(254, 253, 251, 0.68);
+  --w-sheet: rgba(255, 255, 255, 0.85);
+  --w-recess: rgba(28, 25, 23, 0.025);
+  --w-chat: rgba(247, 244, 239, 0.62);
+  --w-pop: rgba(253, 251, 248, 0.99);
+  --w-mask: rgba(28, 25, 23, 0.28);
+  --w-border: rgba(28, 25, 23, 0.09);
+  --w-hair: rgba(28, 25, 23, 0.068);
+  --w-inner-top: rgba(255, 254, 252, 0.92);
+  --w-nav-on: rgba(255, 255, 255, 0.93);
+  --w-nav-on-shadow: 0 1px 2px rgba(28, 25, 23, 0.06), 0 0 0 1px rgba(28, 25, 23, 0.048);
+  --w-hover: rgba(28, 25, 23, 0.034);
+  --w-selected: rgba(224, 86, 43, 0.05);
+  --w-fg: #1c1917;
+  --w-fg2: #57534e;
+  --w-fg3: #8c857d;
+  --w-cta-bg: #e0562b;
+  --w-cta-fg: #ffffff;
+  --w-cta-hover: #cf4a21;
+  --w-btn-bg: rgba(255, 255, 255, 0.74);
+  --w-btn-hover: rgba(255, 255, 255, 0.95);
+  --w-btn-bd: rgba(28, 25, 23, 0.095);
+  --w-cb-on: #e0562b;
+  --w-cb-fg: #ffffff;
+  --w-cb-bd: rgba(28, 25, 23, 0.23);
+  --w-bar-track: rgba(28, 25, 23, 0.085);
+  --w-bar-fill: #e0562b;
+  --w-switch-off: rgba(28, 25, 23, 0.16);
+  --w-switch-on: #e0562b;
+  --w-switch-knob: #ffffff;
+  --w-msg-ai: rgba(255, 255, 255, 0.82);
+  --w-msg-me: #292524;
+  --w-msg-me-fg: #fafaf9;
+  --w-inp: rgba(255, 255, 255, 0.85);
+  --w-inp-focus: rgba(224, 86, 43, 0.24);
+  --w-option-bg: #fdfbf8;
+  --w-safe: #15803d;
+  --w-safe-bg: rgba(21, 128, 61, 0.09);
+  --w-info: #c2410c;
+  --w-info-bg: rgba(224, 86, 43, 0.095);
+  --w-warn: #b45309;
+  --w-warn-bg: rgba(180, 83, 9, 0.105);
+  --w-bad: #b91c1c;
+  --w-bad-bg: rgba(185, 28, 28, 0.095);
+  --w-danger-bg: #dc2626;
+  --w-danger-fg: #ffffff;
+  --w-pill-bg: rgba(28, 25, 23, 0.052);
+  --w-accent-num: #e0562b;
+  --w-badge-bg: #e0562b;
+  --w-badge-fg: #ffffff;
+  --w-blur: blur(42px) saturate(150%);
+  --w-pop-shadow: 0 20px 52px rgba(41, 32, 22, 0.15), 0 2px 8px rgba(41, 32, 22, 0.06);
+  --w-scroll: rgba(28, 25, 23, 0.14);
+  --w-scroll-hover: rgba(28, 25, 23, 0.26);
+}
+
+/* 方案 D · 冰川通透（暗雾） */
+:root[data-theme='glacier-dark'] {
+  --bg-canvas:
+    radial-gradient(50% 62% at 15% 22%, #6d89a8 0%, transparent 66%),
+    radial-gradient(54% 58% at 78% 18%, #8f7e99 0%, transparent 64%),
+    radial-gradient(62% 54% at 62% 86%, #567985 0%, transparent 68%),
+    radial-gradient(46% 50% at 22% 88%, #b39f8d 0%, transparent 64%),
+    #2d3642;
+  --w-bg: rgba(26, 28, 35, 0.48);
+  --w-side: rgba(20, 22, 28, 0.36);
+  --w-main: rgba(24, 26, 33, 0.26);
+  --w-sheet: rgba(255, 255, 255, 0.072);
+  --w-recess: rgba(0, 0, 0, 0.18);
+  --w-chat: rgba(20, 22, 28, 0.38);
+  --w-pop: rgba(28, 31, 39, 0.97);
+  --w-mask: rgba(10, 12, 18, 0.50);
+  --w-border: rgba(255, 255, 255, 0.18);
+  --w-hair: rgba(255, 255, 255, 0.105);
+  --w-inner-top: rgba(255, 255, 255, 0.26);
+  --w-nav-on: rgba(255, 255, 255, 0.18);
+  --w-nav-on-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --w-hover: rgba(255, 255, 255, 0.07);
+  --w-selected: rgba(255, 255, 255, 0.10);
+  --w-fg: rgba(255, 255, 255, 0.96);
+  --w-fg2: rgba(255, 255, 255, 0.74);
+  --w-fg3: rgba(255, 255, 255, 0.50);
+  --w-cta-bg: rgba(255, 255, 255, 0.92);
+  --w-cta-fg: #14161b;
+  --w-cta-hover: #ffffff;
+  --w-btn-bg: rgba(255, 255, 255, 0.11);
+  --w-btn-hover: rgba(255, 255, 255, 0.18);
+  --w-btn-bd: rgba(255, 255, 255, 0.17);
+  --w-cb-on: rgba(255, 255, 255, 0.94);
+  --w-cb-fg: #14161b;
+  --w-cb-bd: rgba(255, 255, 255, 0.38);
+  --w-bar-track: rgba(255, 255, 255, 0.15);
+  --w-bar-fill: rgba(255, 255, 255, 0.88);
+  --w-switch-off: rgba(255, 255, 255, 0.22);
+  --w-switch-on: rgba(255, 255, 255, 0.92);
+  --w-switch-knob: #181b22;
+  --w-msg-ai: rgba(255, 255, 255, 0.095);
+  --w-msg-me: rgba(255, 255, 255, 0.22);
+  --w-msg-me-fg: #ffffff;
+  --w-inp: rgba(255, 255, 255, 0.095);
+  --w-inp-focus: rgba(255, 255, 255, 0.28);
+  --w-option-bg: #222630;
+  --w-safe: #86efac;
+  --w-safe-bg: rgba(134, 239, 172, 0.14);
+  --w-info: #bfdbfe;
+  --w-info-bg: rgba(191, 219, 254, 0.15);
+  --w-warn: #fde68a;
+  --w-warn-bg: rgba(253, 230, 138, 0.15);
+  --w-bad: #fecaca;
+  --w-bad-bg: rgba(254, 202, 202, 0.16);
+  --w-danger-bg: #dc2626;
+  --w-danger-fg: #ffffff;
+  --w-pill-bg: rgba(255, 255, 255, 0.11);
+  --w-accent-num: #ffffff;
+  --w-badge-bg: rgba(255, 255, 255, 0.24);
+  --w-badge-fg: #ffffff;
+  --w-blur: blur(50px) saturate(185%);
+  --w-pop-shadow: 0 28px 76px rgba(8, 12, 20, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.18);
+  --w-scroll: rgba(255, 255, 255, 0.18);
+  --w-scroll-hover: rgba(255, 255, 255, 0.34);
+}
+
+/* 方案 D2 · 冰川通透（浅雾） */
+:root[data-theme='glacier-light'] {
+  --bg-canvas:
+    radial-gradient(50% 62% at 15% 22%, #9db7d4 0%, transparent 66%),
+    radial-gradient(54% 58% at 78% 18%, #c6b6cf 0%, transparent 64%),
+    radial-gradient(62% 54% at 62% 86%, #95b8c2 0%, transparent 68%),
+    radial-gradient(46% 50% at 22% 88%, #dcd0c3 0%, transparent 64%),
+    #cbd3dc;
+  --w-bg: rgba(255, 255, 255, 0.50);
+  --w-side: rgba(255, 255, 255, 0.34);
+  --w-main: rgba(255, 255, 255, 0.30);
+  --w-sheet: rgba(255, 255, 255, 0.64);
+  --w-recess: rgba(15, 23, 42, 0.032);
+  --w-chat: rgba(255, 255, 255, 0.38);
+  --w-pop: rgba(249, 251, 254, 0.98);
+  --w-mask: rgba(18, 24, 38, 0.30);
+  --w-border: rgba(255, 255, 255, 0.58);
+  --w-hair: rgba(15, 23, 42, 0.082);
+  --w-inner-top: rgba(255, 255, 255, 0.86);
+  --w-nav-on: rgba(255, 255, 255, 0.76);
+  --w-nav-on-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --w-hover: rgba(255, 255, 255, 0.38);
+  --w-selected: rgba(255, 255, 255, 0.52);
+  --w-fg: #12151c;
+  --w-fg2: #3a4150;
+  --w-fg3: #646c7d;
+  --w-cta-bg: rgba(18, 21, 28, 0.90);
+  --w-cta-fg: #ffffff;
+  --w-cta-hover: #12151c;
+  --w-btn-bg: rgba(255, 255, 255, 0.56);
+  --w-btn-hover: rgba(255, 255, 255, 0.82);
+  --w-btn-bd: rgba(255, 255, 255, 0.68);
+  --w-cb-on: #161922;
+  --w-cb-fg: #ffffff;
+  --w-cb-bd: rgba(18, 21, 28, 0.30);
+  --w-bar-track: rgba(18, 21, 28, 0.11);
+  --w-bar-fill: #1b202b;
+  --w-switch-off: rgba(18, 21, 28, 0.20);
+  --w-switch-on: #161922;
+  --w-switch-knob: #ffffff;
+  --w-msg-ai: rgba(255, 255, 255, 0.64);
+  --w-msg-me: rgba(18, 21, 28, 0.88);
+  --w-msg-me-fg: #ffffff;
+  --w-inp: rgba(255, 255, 255, 0.66);
+  --w-inp-focus: rgba(18, 21, 28, 0.20);
+  --w-option-bg: #f6f8fb;
+  --w-safe: #15803d;
+  --w-safe-bg: rgba(21, 128, 61, 0.13);
+  --w-info: #1d4ed8;
+  --w-info-bg: rgba(29, 78, 216, 0.11);
+  --w-warn: #a16207;
+  --w-warn-bg: rgba(202, 138, 4, 0.14);
+  --w-bad: #b91c1c;
+  --w-bad-bg: rgba(185, 28, 28, 0.13);
+  --w-danger-bg: #dc2626;
+  --w-danger-fg: #ffffff;
+  --w-pill-bg: rgba(255, 255, 255, 0.48);
+  --w-accent-num: #12151c;
+  --w-badge-bg: #161922;
+  --w-badge-fg: #ffffff;
+  --w-blur: blur(50px) saturate(190%);
+  --w-pop-shadow: 0 22px 58px rgba(20, 30, 46, 0.20), 0 0 0 1px rgba(255, 255, 255, 0.72);
+  --w-scroll: rgba(15, 23, 42, 0.16);
+  --w-scroll-hover: rgba(15, 23, 42, 0.30);
+}
