@@ -1,0 +1,98 @@
+name: Release Cleara (Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.4.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Validate release tag format
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag format: $env:RELEASE_TAG (expected semver like v0.4.0)"
+          }
+          Write-Host "Validated release tag: $env:RELEASE_TAG"
+
+      - name: Checkout exact tag ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Verify HEAD matches release tag
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $tagSha = (git rev-parse --verify "refs/tags/$env:RELEASE_TAG^{commit}").Trim()
+          $headSha = (git rev-parse HEAD).Trim()
+          if (-not $tagSha -or $tagSha -ne $headSha) {
+            throw "HEAD ($headSha) does not match tag $env:RELEASE_TAG ($tagSha)"
+          }
+          Write-Host "Verified HEAD matches tag $env:RELEASE_TAG ($headSha)"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run frontend build & unit tests
+        run: |
+          npm run build
+          npm test
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test -- --test-threads=1
+
+      - name: Build Tauri release binary
+        run: npm run tauri build
+
+      - name: Package portable exe & SHA256 checksum
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $outExe = "release-assets/Cleara-$tag-windows-x64-portable.exe"
+          Copy-Item "src-tauri/target/release/cleara.exe" $outExe
+          $hash = (Get-FileHash $outExe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Cleara-$tag-windows-x64-portable.exe" | Set-Content -Encoding utf8 "release-assets/SHA256SUMS.txt"
+          Write-Host "Built $outExe ($hash)"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Cleara ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release-assets/Cleara-*-windows-x64-portable.exe
+            release-assets/SHA256SUMS.txt

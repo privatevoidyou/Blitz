@@ -1361,7 +1361,7 @@ export const api = {
       {
         key: 'c:\\program files\\google\\chrome\\application\\chrome.exe',
         name: 'Google Chrome',
-        windowTitle: 'Cleaner 预览 - Google Chrome',
+        windowTitle: 'Cleara 预览 - Google Chrome',
         exeName: 'chrome.exe',
         path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
         kind: 'foreground',
@@ -1448,7 +1448,7 @@ export const api = {
     const ports: BoosterSnapshot['ports'] = [
       {
         pid: 14820,
-        created100ns: 10001,
+        created100ns: '134125768912345671',
         port: 3000,
         protocol: 'TCP',
         localAddr: '127.0.0.1',
@@ -1466,7 +1466,7 @@ export const api = {
       },
       {
         pid: 19304,
-        created100ns: 10002,
+        created100ns: '134125768912345672',
         port: 5173,
         protocol: 'TCP',
         localAddr: '127.0.0.1',
@@ -1484,7 +1484,7 @@ export const api = {
       },
       {
         pid: 22018,
-        created100ns: 10003,
+        created100ns: '134125768912345673',
         port: 8000,
         protocol: 'TCP',
         localAddr: '0.0.0.0',
@@ -1502,7 +1502,7 @@ export const api = {
       },
       {
         pid: 884,
-        created100ns: 99,
+        created100ns: '134125768912345674',
         port: 135,
         protocol: 'TCP',
         localAddr: '0.0.0.0',
@@ -1538,15 +1538,23 @@ export const api = {
     });
   },
 
+  getTheme: (): Promise<string> =>
+    isTauriRuntime() ? invoke<string>('get_theme') : Promise.resolve(previewSettings.theme),
+
   boosterTrimGroup: (key: string): Promise<string> =>
     isTauriRuntime()
       ? invoke<string>('booster_trim_group', { key })
       : Promise.resolve('预览模式：已整理该进程组工作集内存，回收约 186.4 MB'),
 
-  boosterKillPort: (pid: number, created100ns: number, killChildren: boolean): Promise<string> =>
+  boosterKillPort: (
+    pid: number,
+    created100ns: string,
+    port: number,
+    killChildren: boolean,
+  ): Promise<string> =>
     isTauriRuntime()
-      ? invoke<string>('booster_kill_port', { pid, created100ns, killChildren })
-      : Promise.resolve(`预览模式：已释放端口并结束进程 PID ${pid}`),
+      ? invoke<string>('booster_kill_port', { pid, created100ns, port, killChildren })
+      : Promise.resolve(`预览模式：已释放端口 :${port} 并结束进程 PID ${pid}`),
 
   boosterSetChecked: (key: string, checked: boolean): Promise<BoosterConfig> => {
     if (isTauriRuntime()) {

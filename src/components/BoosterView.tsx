@@ -275,7 +275,12 @@ export function BoosterView({
     if (busyPortKey || boosting) return;
     setBusyPortKey(rk);
     try {
-      const msg = await api.boosterKillPort(p.pid, p.created100ns, snap?.config.killTree ?? true);
+      const msg = await api.boosterKillPort(
+        p.pid,
+        p.created100ns,
+        p.port,
+        snap?.config.killTree ?? true,
+      );
       setConfirmPortKey(null);
       notify(msg);
       await reload(true);
@@ -376,7 +381,7 @@ export function BoosterView({
               type="button"
               className="mini-glass"
               onClick={() => api.showMainWindow()}
-              title="打开 Cleaner 主窗口"
+              title="打开 Cleara 主窗口"
             >
               主界面
             </button>
@@ -564,7 +569,7 @@ export function BoosterView({
           ) : (
             <>
               {userPorts.map((p, idx) => {
-                const rk = `${p.pid}:${p.port}`;
+                const rk = `${p.protocol}:${p.localAddr}:${p.port}:${p.pid}:${p.created100ns}`;
                 const asking = confirmPortKey === rk;
                 const busy = busyPortKey === rk;
                 const tileBg = palette[idx % palette.length];
@@ -855,7 +860,7 @@ export function BoosterView({
             }}
           >
             <Icon name="close" />
-            <span>温和结束此项</span>
+            <span>结束此项（先温和关闭）</span>
           </button>
           <div className="ctx-sep" />
           <button

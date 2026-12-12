@@ -844,7 +844,8 @@ pub struct BoosterGroup {
 #[serde(rename_all = "camelCase")]
 pub struct ListeningPort {
     pub pid: u32,
-    pub created_100ns: u64,
+    /// 十进制字符串传递 64 位 Win32 FILETIME，防止 JS Number 53 位精度截断导致端口校验误拒
+    pub created_100ns: String,
     pub port: u16,
     pub protocol: String,
     pub local_addr: String,

@@ -57,9 +57,15 @@ export function TitleBar() {
   };
 
   let statusText = lastClean
-    ? lastClean.deletedFiles > 0
-      ? `清理完成 · 已释放 ${fmtBytes(lastClean.freedBytes)}`
-      : '清理完成 · 电脑很干净'
+    ? lastClean.failedCount && lastClean.failedCount > 0
+      ? `部分清理完成 · 失败 ${lastClean.failedCount} 个`
+      : lastClean.deletedFiles > 0
+        ? lastClean.deleteMode === 'recycle'
+          ? `清理完成 · 已移入回收站 ${fmtBytes(lastClean.freedBytes)}`
+          : `清理完成 · 已释放 ${fmtBytes(lastClean.freedBytes)}`
+        : (lastClean.skippedCount ?? 0) > 0
+          ? '目标文件被占用 · 已安全跳过'
+          : '清理完成 · 电脑很干净'
     : scan
       ? scan.totalMb > 0
         ? `扫描完成 · 共发现 ${fmtSize(scan.totalMb)} 可清理`
@@ -132,7 +138,7 @@ export function TitleBar() {
     <header className="titlebar" data-tauri-drag-region onMouseDown={handleDrag}>
       <div className="tb-left" data-tauri-drag-region>
         <BrandMark size={18} />
-        <span className="tb-name">Cleaner</span>
+        <span className="tb-name">Cleara</span>
         {!isTauriRuntime() ? (
           <span className="tb-preview">预览数据</span>
         ) : isElevated ? (

@@ -146,6 +146,8 @@ export interface ChatEntry {
   role: 'me' | 'ai';
   content: string;
   images?: string[];
+  /** 离线/不支持图片的提供商或切换端点前的截图，绝不自动转发给后续新端点 */
+  noForwardImages?: boolean;
   tools?: string[];
   model?: string;
   proposals?: Proposal[];
@@ -287,9 +289,10 @@ function collectCheckedItems(s: {
   return out;
 }
 
-/** 勾选了大文件、重复文件、AI 推荐、谨慎项或非默认推荐项（含自定义规则）时必须弹确认窗 */
+/** 勾选了回收站、大文件、重复文件、AI 推荐、谨慎项或非默认推荐项（含自定义规则）时必须弹确认窗 */
 function itemRequiresConfirm(item: ScanItem): boolean {
   return (
+    item.id === 'sys_recycle' ||
     item.cat === 'big' ||
     item.cat === 'dup' ||
     item.cat === 'agent' ||
@@ -709,35 +712,49 @@ export const useStore = create<State>((set, get) => ({
         return;
       }
 
+      const failedCount = result.failed.length;
+      const skippedCount =
+        result.skippedInUse + result.skippedNoPermission + result.skippedChanged;
+      const failedItemIds = new Set(
+        result.entries.filter((e) => e.failed > 0).map((e) => e.itemId),
+      );
+      const completedQueuedIds = queuedIds.filter((id) => !failedItemIds.has(id));
+
       if (wasCustom) {
         resetInline();
         if (cb) cb();
         get().toast_(
-          result.deletedFiles > 0
-            ? `清理完成，已释放 ${fmtBytes(result.deletedBytes)}`
-            : '清理完成',
+          failedCount > 0
+            ? `清理完成：已处理 ${result.deletedFiles} 个，另有 ${failedCount} 个失败（详见清理记录）`
+            : result.deletedFiles > 0
+              ? plan.deleteMode === 'recycle'
+                ? `已将 ${result.deletedFiles} 个文件移入回收站（${fmtBytes(result.deletedBytes)}）`
+                : `清理完成，已释放 ${fmtBytes(result.deletedBytes)}`
+              : skippedCount > 0
+                ? '所选文件正被占用或受保护，已安全跳过'
+                : '清理完成',
         );
         void get().loadJournal();
         void get().refreshDisks();
         return;
       }
 
-      // 将本轮已执行的所有条目置为完成状态，等待行折叠与顶部数字平滑归位后再从当前列表移除
+      // 将本轮已成功执行的条目置为完成状态，失败条目保留在列表中便于重试
       set({
         cleanActiveId: null,
-        cleanDoneIds: queuedIds,
+        cleanDoneIds: completedQueuedIds,
         cleanProgress: {
           phase: 'done',
           itemId: '',
-          itemName: '清理完成',
+          itemName: failedCount > 0 ? '部分清理完成' : '清理完成',
           itemDoneFiles: 0,
           itemTotalFiles: 0,
           itemFreedBytes: 0,
-          completedIds: queuedIds,
+          completedIds: completedQueuedIds,
           doneFiles: plan.files,
           totalFiles: plan.files,
           freedBytes: result.deletedBytes,
-          skippedFiles: 0,
+          skippedFiles: skippedCount,
           currentFile: '',
         },
       });
@@ -745,16 +762,16 @@ export const useStore = create<State>((set, get) => ({
       if (myClean !== cleanSeq) return;
 
       const curScan = get().scan;
-      const queuedSet = new Set(queuedIds);
+      const removedSet = new Set(completedQueuedIds);
       const nextChecked = { ...get().checked };
-      for (const id of queuedIds) delete nextChecked[id];
+      for (const id of completedQueuedIds) delete nextChecked[id];
 
       let nextScan = curScan;
       if (curScan) {
         const categories = curScan.categories.map((c) =>
           LOCKED_CATS.has(c.id)
             ? c
-            : { ...c, items: c.items.filter((it) => !queuedSet.has(it.id)) },
+            : { ...c, items: c.items.filter((it) => !removedSet.has(it.id)) },
         );
         const junkItems = categories
           .filter((c) => c.group === 1 && !LOCKED_CATS.has(c.id))
@@ -788,9 +805,15 @@ export const useStore = create<State>((set, get) => ({
         lastClean: {
           freedBytes: result.deletedBytes,
           deletedFiles: result.deletedFiles,
+          deleteMode: plan.deleteMode,
+          failedCount,
+          skippedCount,
           at: Date.now(),
         },
       });
+      if (failedCount > 0) {
+        get().toast_(`有 ${failedCount} 个文件清理失败，失败条目已保留，详情见「设置 → 清理记录」`);
+      }
       void get().loadJournal();
       void get().refreshDisks();
     } catch (e) {
@@ -855,17 +878,22 @@ export const useStore = create<State>((set, get) => ({
         : '');
     if ((!t && imgs.length === 0) || get().sending) return;
 
+    const activeProv = resolveActiveProvider(get().settings, get().agents);
+    const curSupportsImages = activeProv.connected && activeProv.id !== 'claude';
+
     const validEntries = get().chat.filter(
       (c) => !c.error && !c.streaming && (c.content.trim().length > 0 || (c.images?.length ?? 0) > 0),
     );
-    // 含本条消息在内，仅透传最近 2 条带图用户消息，避免历史多图拖慢请求
+    // 含本条消息在内，仅透传最近 2 条允许转发的带图用户消息，且绝不跨端点重发离线/旧端点截图
     let remainingImgSlots = imgs.length > 0 ? 1 : 2;
     const keepImgIds = new Set<string>();
-    for (let i = validEntries.length - 1; i >= 0 && remainingImgSlots > 0; i -= 1) {
-      const e = validEntries[i];
-      if (e.role === 'me' && e.images && e.images.length > 0) {
-        keepImgIds.add(e.id);
-        remainingImgSlots -= 1;
+    if (curSupportsImages) {
+      for (let i = validEntries.length - 1; i >= 0 && remainingImgSlots > 0; i -= 1) {
+        const e = validEntries[i];
+        if (e.role === 'me' && !e.noForwardImages && e.images && e.images.length > 0) {
+          keepImgIds.add(e.id);
+          remainingImgSlots -= 1;
+        }
       }
     }
     const history: ChatMsg[] = validEntries.map((c) =>
@@ -878,7 +906,13 @@ export const useStore = create<State>((set, get) => ({
     set({
       chat: [
         ...get().chat,
-        { id: `u_${reqId}`, role: 'me', content: t, images: imgs.length > 0 ? imgs : undefined },
+        {
+          id: `u_${reqId}`,
+          role: 'me',
+          content: t,
+          images: imgs.length > 0 ? imgs : undefined,
+          noForwardImages: imgs.length > 0 && !curSupportsImages,
+        },
         { id: reqId, role: 'ai', content: '', tools: [], streaming: true },
       ],
       sending: true,
@@ -908,7 +942,17 @@ export const useStore = create<State>((set, get) => ({
                 : [...fresh.categories, prevAgentCat];
           }
           nextScan = recalcScanTotals(fresh);
-          nextChecked = defaultChecked(nextScan);
+          const freshChecked = defaultChecked(nextScan);
+          // 若此前已存在扫描结果，保留用户的显式取消勾选记录，避免 AI 触发重扫覆盖用户选择
+          if (st.scan) {
+            const prevIds = new Set(st.scan.categories.flatMap((c) => c.items.map((it) => it.id)));
+            for (const id of prevIds) {
+              if (!st.checked[id]) {
+                delete freshChecked[id];
+              }
+            }
+          }
+          nextChecked = freshChecked;
           nextLastClean = null;
           if (nextScene === 'idle' || nextScene === 'scan') nextScene = 'result';
           if (!TOOL_CATS.has(nextCat) && nextCat !== 'agent') {
@@ -1058,9 +1102,21 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async saveSettings(s) {
+    const prev = get().settings;
+    const providerChanged =
+      !!prev &&
+      (prev.mode !== s.mode ||
+        (prev.baseUrl ?? '').trim().toLowerCase() !== (s.baseUrl ?? '').trim().toLowerCase());
     const path = await api.saveSettings(s);
     applySkinToRoot(s.theme);
-    set({ settings: s, theme: s.theme });
+    set((st) => ({
+      settings: s,
+      theme: s.theme,
+      // 切换 AI 来源或接口地址时冻结历史截图转发，防止离线/旧端点图片被自动发给新服务商
+      chat: providerChanged
+        ? st.chat.map((m) => (m.images?.length ? { ...m, noForwardImages: true } : m))
+        : st.chat,
+    }));
     get().refreshModels();
     return path;
   },

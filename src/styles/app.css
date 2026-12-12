@@ -2687,6 +2687,56 @@ select.glass-inp option {
   color: var(--w-fg2);
 }
 
+.sheet-targets {
+  margin-bottom: 12px;
+  border-radius: 9px;
+  border: 1px solid var(--w-hair);
+  background: var(--w-recess);
+  overflow: hidden;
+}
+
+.sheet-targets-head {
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--w-fg2);
+  border-bottom: 1px solid var(--w-hair);
+}
+
+.sheet-targets ul {
+  list-style: none;
+  margin: 0;
+  padding: 6px 10px;
+  max-height: 132px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sheet-targets li {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 11.5px;
+  color: var(--w-fg);
+}
+
+.sheet-targets li b {
+  font-weight: 600;
+}
+
+.sheet-targets li code {
+  font-size: 10.5px;
+  color: var(--w-fg2);
+  word-break: break-all;
+}
+
+.sheet-targets li.more {
+  color: var(--w-fg2);
+  font-size: 11px;
+}
+
 .sheet-list li,
 .note-list li {
   display: flex;

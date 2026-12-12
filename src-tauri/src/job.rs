@@ -74,6 +74,8 @@ pub fn build_frozen_plan(
 
     let mut touched_dup_groups: HashSet<String> = HashSet::new();
     let already_elevated = crate::win::is_elevated();
+    let app_roots = crate::chat::installed_app_roots_pub();
+    let has_non_recycle_items = items.iter().any(|it| !(it.cat == "sys" && it.id == "sys_recycle"));
 
     for it in items {
         if !is_supported(it) {
@@ -81,6 +83,13 @@ pub fn build_frozen_plan(
             continue;
         }
         if it.cat == "sys" && it.id == "sys_recycle" {
+            if delete_mode == "recycle" && has_non_recycle_items {
+                plan.blocked.push((
+                    "系统回收站".into(),
+                    "当前为「移入回收站」模式，不能与其他清理项同批清空回收站，请单独勾选回收站再清空".into(),
+                ));
+                continue;
+            }
             let (rb_bytes, rb_items) = crate::win::query_recycle_bin();
             if rb_bytes > 0 || rb_items > 0 {
                 empty_recycle_bin = true;
@@ -91,9 +100,12 @@ pub fn build_frozen_plan(
             }
             continue;
         }
-        if it.cat == "agent" && !crate::chat::agent_path_allowed(&it.path) {
+        if it.cat == "agent"
+            && (!crate::chat::agent_path_allowed(&it.path)
+                || crate::chat::is_installed_app_root(&it.path, &app_roots))
+        {
             plan.blocked
-                .push((it.path.clone(), "Agent 建议路径未通过严格守卫，已拒绝".into()));
+                .push((it.path.clone(), "AI 建议路径未通过安全守卫（或与已安装软件重叠），已拒绝".into()));
             continue;
         }
         if it.cat == "big" {
@@ -855,36 +867,13 @@ pub fn run_frozen_cleanup_with_progress(
             .files
             .len()
             .saturating_add(if do_recycle { rb_items.max(1) as usize } else { 0 }) as u64;
-        // 回收站始终在发起操作的当前用户上下文清空，避免跨账号 UAC 清空管理员回收站
+        // 回收站始终在发起操作的当前用户上下文清空，且必须先于其他文件清理，防止刚回收的新文件被一并清空
         job.empty_recycle_bin = false;
-        let mut res = if job.files.is_empty() {
-            JobResult {
-                batch_id: job.batch_id.clone(),
-                ..Default::default()
-            }
-        } else {
-            emit(CleanProgress {
-                phase: "elevating".into(),
-                item_id: String::new(),
-                item_name: "等待管理员授权".into(),
-                item_done_files: 0,
-                item_total_files: 0,
-                item_freed_bytes: 0,
-                completed_ids: Vec::new(),
-                done_files: 0,
-                total_files,
-                freed_bytes: 0,
-                skipped_files: 0,
-                current_file: "请在系统弹窗中点击「是」继续清理".into(),
-            });
-            let payload = serde_json::to_vec(&job).map_err(|e| e.to_string())?;
-            let raw = invoke_elevated_worker_with_progress("--worker", &payload, Some(&mut |mut p| {
-                p.total_files = total_files;
-                emit(p);
-            }))?;
-            serde_json::from_slice(&raw).map_err(|e| format!("解析提权执行结果失败：{e}"))?
+        let mut res = JobResult {
+            batch_id: job.batch_id.clone(),
+            ..Default::default()
         };
-        if do_recycle {
+        if do_recycle && (job.delete_mode != "recycle" || job.files.is_empty()) {
             let rb_only = FrozenJob {
                 batch_id: job.batch_id.clone(),
                 created_at: now_secs(),
@@ -894,24 +883,8 @@ pub fn run_frozen_cleanup_with_progress(
                 recycle_items: rb_items,
                 ..Default::default()
             };
-            let base_done = job.files.len() as u64;
-            let base_freed = res.deleted_bytes;
-            let base_skipped = res.skipped_in_use + res.skipped_no_permission + res.skipped_changed;
-            let mut prev_ids: Vec<String> = job.files.iter().map(|f| f.item_id.clone()).collect();
-            prev_ids.sort();
-            prev_ids.dedup();
             let rb_res = execute_frozen_job_with_progress(&rb_only, false, false, &mut |mut p| {
-                let mut merged = prev_ids.clone();
-                for id in p.completed_ids {
-                    if !merged.contains(&id) {
-                        merged.push(id);
-                    }
-                }
-                p.completed_ids = merged;
-                p.done_files = base_done.saturating_add(p.done_files);
                 p.total_files = total_files;
-                p.freed_bytes = base_freed.saturating_add(p.freed_bytes);
-                p.skipped_files = base_skipped.saturating_add(p.skipped_files);
                 emit(p);
             });
             res.deleted_files = res.deleted_files.saturating_add(rb_res.deleted_files);
@@ -920,6 +893,49 @@ pub fn run_frozen_cleanup_with_progress(
             res.failed.extend(rb_res.failed);
             if res.error.is_empty() && !rb_res.error.is_empty() {
                 res.error = rb_res.error;
+            }
+        }
+        if !job.files.is_empty() {
+            emit(CleanProgress {
+                phase: "elevating".into(),
+                item_id: String::new(),
+                item_name: "等待管理员授权".into(),
+                item_done_files: 0,
+                item_total_files: 0,
+                item_freed_bytes: 0,
+                completed_ids: if do_recycle { vec!["sys_recycle".into()] } else { Vec::new() },
+                done_files: if do_recycle { rb_items.max(1) } else { 0 },
+                total_files,
+                freed_bytes: res.deleted_bytes,
+                skipped_files: 0,
+                current_file: "请在系统弹窗中点击「是」继续清理".into(),
+            });
+            let payload = serde_json::to_vec(&job).map_err(|e| e.to_string())?;
+            let base_done = if do_recycle { rb_items.max(1) } else { 0 };
+            let base_freed = res.deleted_bytes;
+            let raw = invoke_elevated_worker_with_progress("--worker", &payload, Some(&mut |mut p| {
+                if do_recycle && !p.completed_ids.iter().any(|x| x == "sys_recycle") {
+                    p.completed_ids.insert(0, "sys_recycle".into());
+                }
+                p.done_files = base_done.saturating_add(p.done_files);
+                p.freed_bytes = base_freed.saturating_add(p.freed_bytes);
+                p.total_files = total_files;
+                emit(p);
+            }))?;
+            let worker_res: JobResult =
+                serde_json::from_slice(&raw).map_err(|e| format!("解析提权执行结果失败：{e}"))?;
+            res.deleted_files = res.deleted_files.saturating_add(worker_res.deleted_files);
+            res.deleted_bytes = res.deleted_bytes.saturating_add(worker_res.deleted_bytes);
+            res.skipped_in_use = res.skipped_in_use.saturating_add(worker_res.skipped_in_use);
+            res.skipped_no_permission = res
+                .skipped_no_permission
+                .saturating_add(worker_res.skipped_no_permission);
+            res.skipped_changed = res.skipped_changed.saturating_add(worker_res.skipped_changed);
+            res.locked_by.extend(worker_res.locked_by);
+            res.entries.extend(worker_res.entries);
+            res.failed.extend(worker_res.failed);
+            if res.error.is_empty() && !worker_res.error.is_empty() {
+                res.error = worker_res.error;
             }
         }
         if let Err(e) = journal::append(&res.entries) {

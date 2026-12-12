@@ -284,13 +284,37 @@ fn move_source_forbidden(source: &str, whitelist: &[String]) -> Option<String> {
         if path_has_component_prefix(&exe_key, &src_key)
             || path_has_component_prefix(&src_key, &exe_key)
         {
-            return Some("不能迁移 Cleaner 自身所在目录".into());
+            return Some("不能迁移 Cleara 自身所在目录".into());
         }
     }
     None
 }
 
-/// 保守全树检查：发现任何嵌套重解析点、云端占位文件、NTFS 硬链接、非法 UTF-16 或不可读项即拒绝迁移
+/// 反作弊子目录名检测（防止游戏根目录正常、内部嵌有内核反作弊组件时被错误迁移）
+fn anticheat_subdir_reason(dir: &Path) -> Option<&'static str> {
+    let name = dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())?;
+    const STEMS: &[&str] = &[
+        "anticheatexpert",
+        "vanguard",
+        "easyanticheat",
+        "battleye",
+        "faceit",
+        "gameguard",
+        "nprotect",
+        "mhyprot",
+        "hoyokprotect",
+        "neac",
+    ];
+    if STEMS.iter().any(|s| name.contains(s)) {
+        return Some("目录内部包含反作弊保护组件，迁移可能导致游戏无法启动或异常");
+    }
+    None
+}
+
+/// 保守全树检查：发现任何嵌套重解析点、云端占位文件、NTFS 硬链接、反作弊子目录、非法 UTF-16 或不可读项即拒绝迁移
 fn inspect_source_tree(src: &Path) -> Result<(u64, u64), String> {
     if has_reparse_ancestor_or_self(src) {
         return Err("目录或其祖先包含符号链接/目录联接，已保守拒绝".into());
@@ -304,9 +328,9 @@ fn inspect_source_tree(src: &Path) -> Result<(u64, u64), String> {
     for entry in walker {
         let entry = entry.map_err(|e| format!("目录存在无法读取的子项（可能权限受限），已中止：{e}"))?;
         let ep = entry.path();
-        if strict_path_string(ep).is_none() {
+        let Some(ep_str) = strict_path_string(ep) else {
             return Err("目录包含非法 UTF-16 文件名，已保守拒绝".into());
-        }
+        };
         let md = std::fs::symlink_metadata(ep)
             .map_err(|e| format!("无法读取 {} 元数据：{e}", ep.display()))?;
         let attrs = md.file_attributes();
@@ -322,7 +346,17 @@ fn inspect_source_tree(src: &Path) -> Result<(u64, u64), String> {
                 ep.display()
             ));
         }
-        if md.file_type().is_file() {
+        if md.file_type().is_dir() && ep != src {
+            if let Some(reason) = win::high_risk_move_app_reason(&ep_str)
+                .or_else(|| anticheat_subdir_reason(ep))
+            {
+                return Err(format!(
+                    "目录内发现高风险/反作弊组件（{}），已保守禁止搬家：{}",
+                    ep.display(),
+                    reason
+                ));
+            }
+        } else if md.file_type().is_file() {
             let id = object_identity(ep)
                 .ok_or_else(|| format!("无法读取文件唯一索引（{}），已中止", ep.display()))?;
             if id.n_links > 1 {
@@ -537,7 +571,7 @@ pub fn preflight(
         warnings.push("源目录位于系统受保护路径，执行搬家时会弹出 UAC 管理员授权窗口。".into());
     }
     warnings.push("搬家会先复制到独占暂存目录并做 blake3 完整性校验（≤512 MB 全量校验），保留 .cleaner-old 备份进入观察期。".into());
-    warnings.push("若日后一键还原，Cleaner 不会删除目标副本，且若观察期内有新写入会自动将最新数据拷回原盘。".into());
+    warnings.push("若日后一键还原，Cleara 不会删除目标副本，且若观察期内有新写入会自动将最新数据拷回原盘。".into());
     if source_bytes > 10 * 1024 * 1024 * 1024 {
         warnings.push("目录超过 10 GB，跨分区复制可能需要数分钟，请勿中断电源或启动该软件。".into());
     }
@@ -1264,14 +1298,50 @@ fn purge_backup_verified(rec: &MoveRecord, whitelist: &[String]) -> Result<u64, 
     }
     // 4. 实时校验原路径 junction 仍指向台账中冻结物理索引的目标目录
     verify_junction_points_to(src, dst, Some(rec), true)?;
-    // 5. 保守核验目标目录完整性（顶层项均在且文件数/字节数不低于搬家快照，否则交给用户人工核对）
-    let bk_top = std::fs::read_dir(bp).map_err(|e| format!("无法读取备份顶层目录：{e}"))?;
-    for item in bk_top {
-        let item = item.map_err(|e| format!("读取备份顶层项失败：{e}"))?;
-        if std::fs::symlink_metadata(dst.join(item.file_name())).is_err() {
+    // 5. 逐相对路径核验目标目录完整性（防目标丢失某关键文件但因新文件补齐总数/体积而误删最后备份）
+    for entry in WalkDir::new(bp).follow_links(false).follow_root_links(false) {
+        let entry = entry.map_err(|e| format!("核验备份相对路径失败（已中止删除）：{e}"))?;
+        let ep = entry.path();
+        if ep == bp {
+            continue;
+        }
+        let Ok(rel) = ep.strip_prefix(bp) else {
+            continue;
+        };
+        let bk_md = std::fs::symlink_metadata(ep)
+            .map_err(|e| format!("读取备份项属性失败（已中止删除）：{e}"))?;
+        let target_item = dst.join(rel);
+        let dst_md = match std::fs::symlink_metadata(&target_item) {
+            Ok(m) => m,
+            Err(_) => {
+                return Err(format!(
+                    "安全拦截：目标目录缺少相对路径「{}」，为防误删最后一份完整副本已中止自动清理；如系软件正常升级删除了旧文件，请在资源管理器中人工确认后手动移除旧备份",
+                    rel.display()
+                ));
+            }
+        };
+        if (dst_md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
             return Err(format!(
-                "安全拦截：目标目录缺少顶层项「{}」，为防误删最后一份完整副本已中止自动清理；如系软件正常升级变动，请在资源管理器中人工确认后手动移除旧备份",
-                item.file_name().to_string_lossy()
+                "安全拦截：目标目录对应项「{}」已变为重解析点，已中止自动清理旧备份",
+                rel.display()
+            ));
+        }
+        if bk_md.file_type().is_file() && !dst_md.file_type().is_file() {
+            return Err(format!(
+                "安全拦截：目标目录对应文件「{}」类型已变化，已中止自动清理旧备份",
+                rel.display()
+            ));
+        }
+        if bk_md.file_type().is_dir() && !dst_md.file_type().is_dir() {
+            return Err(format!(
+                "安全拦截：目标目录对应文件夹「{}」类型已变化，已中止自动清理旧备份",
+                rel.display()
+            ));
+        }
+        if bk_md.file_type().is_file() && bk_md.len() > 0 && dst_md.len() == 0 {
+            return Err(format!(
+                "安全拦截：目标文件「{}」已被截断为空文件，已中止自动清理旧备份",
+                rel.display()
             ));
         }
     }
@@ -1349,10 +1419,23 @@ fn revert_transaction(
         ));
     }
 
-    let dst_valid = std::fs::symlink_metadata(dst)
-        .map(|m| m.file_type().is_dir() && (m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) == 0)
-        .unwrap_or(false)
-        && !has_reparse_ancestor_or_self(dst);
+    let dst_valid = match std::fs::symlink_metadata(dst) {
+        Ok(m) => {
+            if !m.file_type().is_dir()
+                || (m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                || has_reparse_ancestor_or_self(dst)
+            {
+                return Err("安全拦截：目标目录结构异常（非真实目录或包含重解析点），已中止自动还原以防覆盖数据".into());
+            }
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            return Err(format!(
+                "目标目录当前无法访问（可能是移动硬盘脱机或权限受限），已中止还原以防误判目标丢失：{e}"
+            ));
+        }
+    };
 
     if dst_valid {
         verify_junction_points_to(src, dst, Some(&rec), true)?;
@@ -1377,8 +1460,18 @@ fn revert_transaction(
             let bp = PathBuf::from(s);
             if validate_backup_dir_for_record(src, &bp).is_ok()
                 && !has_reparse_ancestor_or_self(&bp)
-                && std::fs::symlink_metadata(&bp).map(|m| m.file_type().is_dir()).unwrap_or(false)
+                && std::fs::symlink_metadata(&bp)
+                    .map(|m| m.file_type().is_dir() && (m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) == 0)
+                    .unwrap_or(false)
             {
+                if rec.backup_volume_serial != 0 || rec.backup_file_index != 0 {
+                    let id = object_identity(&bp)?;
+                    if id.volume_serial != rec.backup_volume_serial
+                        || id.file_index != rec.backup_file_index
+                    {
+                        return None;
+                    }
+                }
                 Some(bp)
             } else {
                 None
@@ -1404,8 +1497,14 @@ fn revert_transaction(
             // 目标与搬家快照完全一致：直接无损切回 .cleaner-old，且改名保留目标副本（不删除）
             remove_reparse_dir_only(src)?;
             if let Err(e) = rename_no_replace(backup, src) {
-                let _ = junction::create(dst, src);
-                return Err(format!("恢复原备份目录失败（已重新挂回目录联接）：{e}"));
+                return match junction::create(dst, src) {
+                    Ok(()) => Err(format!("恢复原备份目录失败（已重新挂回目录联接）：{e}")),
+                    Err(je) => Err(format!(
+                        "恢复原备份目录失败（{e}），且重新挂回目录联接也失败（{je}）；您的完整数据仍安全保存在 {} 与 {}，请手动改回原目录名",
+                        backup.display(),
+                        dst.display()
+                    )),
+                };
             }
             match rename_no_replace(dst, &dst_archive) {
                 Ok(()) => {
@@ -1487,9 +1586,15 @@ fn revert_transaction(
             return Err(format!("解除原目录联接失败：{e}"));
         }
         if let Err(e) = rename_no_replace(&stage, src) {
-            let _ = junction::create(dst, src);
+            let j_res = junction::create(dst, src);
             remove_owned_dir(&stage, stage_id);
-            return Err(format!("替换原路径失败（已恢复联接且目标数据完好）：{e}"));
+            return match j_res {
+                Ok(()) => Err(format!("替换原路径失败（已恢复联接且目标数据完好）：{e}")),
+                Err(je) => Err(format!(
+                    "替换原路径失败（{e}），且重新挂回联接失败（{je}）；您的最新数据仍完整保存在 {}，请手动检查原路径",
+                    dst.display()
+                )),
+            };
         }
         match rename_no_replace(dst, &dst_archive) {
             Ok(()) => {
@@ -1518,8 +1623,13 @@ fn revert_transaction(
         // 悬空联接但搬家前备份仍在
         remove_reparse_dir_only(src)?;
         if let Err(e) = rename_no_replace(&backup, src) {
-            let _ = junction::create(dst, src);
-            return Err(format!("恢复搬家前备份失败：{e}"));
+            return match junction::create(dst, src) {
+                Ok(()) => Err(format!("恢复搬家前备份失败（已重新挂回原联接）：{e}")),
+                Err(je) => Err(format!(
+                    "恢复搬家前备份失败（{e}），且重挂原联接亦失败（{je}）；原备份仍完整保存在 {}，请手动改回原目录名",
+                    backup.display()
+                )),
+            };
         }
         rec.backup_exists = false;
         rec.revert_note = "目标目录已不存在（悬空联接），已从搬家前 .cleaner-old 备份恢复原目录。".into();
@@ -1780,6 +1890,28 @@ mod tests {
         std::fs::remove_file(dst.join("save.bin")).unwrap();
         assert!(purge_backup_verified(&rec, &[]).is_err());
         assert!(Path::new(&rec.backup_path).join("save.bin").is_file());
+
+        // 即使补上一个更大体积的同名无关文件使总数与总字节达标，因缺少相对路径 save.bin 仍必须拦截！
+        std::fs::write(dst.join("other.bin"), vec![9u8; 8192]).unwrap();
+        let err = purge_backup_verified(&rec, &[]).expect_err("等体积替换缺失文件时必须拦截删备份");
+        assert!(err.contains("save.bin"));
+        assert!(Path::new(&rec.backup_path).join("save.bin").is_file());
+
+        let _ = safe_remove_dir_no_follow(&base);
+    }
+
+    #[test]
+    fn move_rejects_embedded_anticheat_subdirectory() {
+        let base = std::env::temp_dir().join(format!("cleaner-mv-ac-{}", random_token_hex()));
+        let src = base.join("NormalGameTitle");
+        let ac = src.join("EasyAntiCheat");
+        let dst = base.join("TargetDrive").join("NormalGameTitle");
+        std::fs::create_dir_all(&ac).unwrap();
+        std::fs::write(ac.join("eac.sys"), b"ac").unwrap();
+
+        let err = execute_transaction("NormalGameTitle", &src, &dst, false, false, &|_| {})
+            .expect_err("内含反作弊子目录时必须保守拒绝搬家");
+        assert!(err.contains("反作弊") || err.contains("高风险"));
 
         let _ = safe_remove_dir_no_follow(&base);
     }

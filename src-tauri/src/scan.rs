@@ -7,7 +7,7 @@ use crate::util::{
 };
 use crate::win;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -130,7 +130,7 @@ pub fn rules_with_custom(custom: &[CustomRule]) -> Vec<Rule> {
             "sys",
             "系统与软件临时文件",
             "safe",
-            "软件安装和运行留下的临时文件（自动跳过最近 2 小时内新建项与正在使用的文件）",
+            "软件安装和运行留下的临时文件（自动跳过最近 2 小时内修改项与正在使用的文件）",
             vec![
                 r"%TEMP%".into(),
                 r"%TMP%".into(),
@@ -601,6 +601,32 @@ pub fn rules_with_custom(custom: &[CustomRule]) -> Vec<Rule> {
     list
 }
 
+/// 校验 %TEMP% / %TMP% 确实指向专用临时目录，防止用户将其改到普通工作目录后误删个人文档
+fn is_safe_temp_dir(p: &Path, clean: &str) -> bool {
+    let low = clean.trim_end_matches('\\').to_ascii_lowercase();
+    let parts: Vec<&str> = low.split('\\').filter(|s| !s.is_empty()).collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    if is_protected_root_or_library(clean, true) {
+        // 标准 %LOCALAPPDATA%\Temp 或 C:\Windows\Temp 允许通过，其余受保护个人库一律拒绝
+        let is_win_temp = low == r"c:\windows\temp";
+        let is_local_temp = std::env::var("LOCALAPPDATA")
+            .ok()
+            .map(|la| low == format!("{}\\temp", la.trim_end_matches('\\').to_ascii_lowercase()))
+            .unwrap_or(false);
+        if !is_win_temp && !is_local_temp {
+            return false;
+        }
+    }
+    let leaf = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(leaf.as_str(), "temp" | "tmp")
+}
+
 fn expand_rule_paths(r: &Rule) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -613,6 +639,9 @@ fn expand_rule_paths(r: &Rule) -> Vec<PathBuf> {
                 continue;
             };
             if exec::forbidden_reason(&s).is_some() {
+                continue;
+            }
+            if r.id == "sys_temp" && !is_safe_temp_dir(&p, &s) {
                 continue;
             }
             let key = canonical_key(&p);
@@ -778,12 +807,12 @@ pub fn run_scan_with_rules(
                         tot: fmt_size(rb_bytes),
                         mb: to_mb(rb_bytes),
                         files: rb_items,
-                        risk: "safe".into(),
+                        risk: "caution".into(),
                         path: "系统回收站（全部磁盘）".into(),
                         acc: "—".into(),
                         lock: "—".into(),
-                        why: "你之前删进回收站的文件，清空后立即释放空间".into(),
-                        default_on: true,
+                        why: "你之前删进回收站的文件；清空后不可撤销，请确认不再需要恢复后再手动勾选".into(),
+                        default_on: false,
                         pending: false,
                         samples: vec![],
                     });
@@ -855,8 +884,8 @@ pub fn run_scan_with_rules(
                         path: list[0].0.to_string_lossy().to_string(),
                         acc: "—".into(),
                         lock: "无".into(),
-                        why: "桌面和开始菜单中指向已删除程序的空快捷方式，清理不影响任何软件".into(),
-                        default_on: true,
+                        why: "桌面和开始菜单中指向已删除程序的空快捷方式，建议核对后再手动勾选清理".into(),
+                        default_on: false,
                         pending: false,
                         samples,
                     });
@@ -1004,10 +1033,18 @@ pub fn files_for_item_with_rules(
         let Ok(md) = std::fs::symlink_metadata(&p) else {
             return vec![];
         };
+        if cat == "agent" {
+            let roots = crate::chat::installed_app_roots_pub();
+            if !crate::chat::agent_path_allowed(&clean)
+                || crate::chat::is_installed_app_root(&clean, &roots)
+            {
+                return vec![];
+            }
+        }
         if md.file_type().is_file() {
             return vec![(p, md.len())];
         }
-        if cat == "agent" && md.file_type().is_dir() && crate::chat::agent_path_allowed(&clean) {
+        if cat == "agent" && md.file_type().is_dir() {
             let mut out = Vec::new();
             crate::util::walk_files(&p, &Filter::All, 8, whitelist, &mut out);
             return out;
@@ -1077,6 +1114,19 @@ mod tests {
         let rs = rules_with_custom(&[]);
         assert!(rs.iter().any(|r| r.id == "sys_temp" && r.default_on));
         assert!(rs.iter().any(|r| r.id == "app_steam_cache" && r.default_on));
+        assert!(
+            !is_safe_temp_dir(Path::new(r"D:\Work"), r"D:\Work"),
+            "普通工作目录不应被当作专用 TEMP 自动清理"
+        );
+        assert!(
+            !is_safe_temp_dir(Path::new(r"C:\Users\Demo\Documents"), r"C:\Users\Demo\Documents"),
+            "个人文档目录不应被当作专用 TEMP"
+        );
+        assert!(is_safe_temp_dir(Path::new(r"C:\Windows\Temp"), r"C:\Windows\Temp"));
+        assert!(is_safe_temp_dir(
+            Path::new(r"C:\Users\Demo\AppData\Local\Temp"),
+            r"C:\Users\Demo\AppData\Local\Temp"
+        ));
         for r in rs {
             if r.id == "app_steam" {
                 assert!(!r.default_on, "Steam 未完成下载不应默认勾选");

@@ -572,10 +572,6 @@ pub fn set_startup_enabled_local(id: &str, enabled: bool) -> Result<StartupItem,
             let active = dir.join(base_name);
             let disabled = dir.join(format!("{}.disabled", base_name));
             if enabled {
-                let root = RegKey::predef(hive);
-                if !is_approved_enabled(&root, STARTUP_APPROVED_FOLDER, base_name) {
-                    write_approved_flag(&root, STARTUP_APPROVED_FOLDER, base_name, true)?;
-                }
                 if cur_fname.ends_with(".disabled") {
                     if is_reparse_point(&disabled) {
                         return Err("目标启动项是重解析点，已拒绝".into());
@@ -583,7 +579,19 @@ pub fn set_startup_enabled_local(id: &str, enabled: bool) -> Result<StartupItem,
                     if std::fs::symlink_metadata(&active).is_ok() {
                         return Err(format!("启用失败：同名文件 {} 已存在", base_name));
                     }
-                    rename_no_replace(&disabled, &active)?;
+                }
+                let root = RegKey::predef(hive);
+                let flipped_approved = !is_approved_enabled(&root, STARTUP_APPROVED_FOLDER, base_name);
+                if flipped_approved {
+                    write_approved_flag(&root, STARTUP_APPROVED_FOLDER, base_name, true)?;
+                }
+                if cur_fname.ends_with(".disabled") {
+                    if let Err(e) = rename_no_replace(&disabled, &active) {
+                        if flipped_approved {
+                            let _ = write_approved_flag(&root, STARTUP_APPROVED_FOLDER, base_name, false);
+                        }
+                        return Err(e);
+                    }
                     target_id = format!("dir:{}:{}", parts[1], base_name);
                 }
             } else if !cur_fname.ends_with(".disabled") {
@@ -893,6 +901,8 @@ fn apply_frozen_organize_at(
         return Err("归档根目录包含重解析点，已中止".into());
     }
     let root_id = object_identity(root).ok_or_else(|| "无法读取归档根目录标识".to_string())?;
+    // 移动任何文件前先严格校验撤销台账可读且非重解析点，防止文件移完却无法写入撤销记录
+    let _ = load_batches_at(store_path)?;
 
     let mut moved: Vec<OrganizeMove> = Vec::new();
     let mut created_dirs: Vec<String> = Vec::new();
@@ -1462,6 +1472,25 @@ mod tests {
         assert_eq!(u.restored, 0);
         assert_eq!(u.remaining, 1);
         assert!(!dir.join("doc.pdf").exists());
+
+        let _ = crate::util::safe_remove_dir_no_follow(&base);
+    }
+
+    #[test]
+    fn organize_fails_before_moving_when_undo_store_corrupt() {
+        let base = std::env::temp_dir().join(format!("cleaner-org-corrupt-{}", random_token_hex()));
+        let dir = base.join("inbox");
+        let store = base.join("undo.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("doc.pdf"), b"original").unwrap();
+        std::fs::write(&store, b"{ broken undo json").unwrap();
+
+        let plan = preview_organize(&dir.to_string_lossy(), "type", &[]).unwrap();
+        let err = apply_frozen_organize_at(&plan, &["文档".into()], &[], &store)
+            .expect_err("损坏的撤销台账必须在移动任何文件前中止");
+        assert!(err.contains("损坏"));
+        assert!(dir.join("doc.pdf").is_file(), "原文件不应被移动");
+        assert!(!dir.join("文档").exists(), "分类目录不应被创建");
 
         let _ = crate::util::safe_remove_dir_no_follow(&base);
     }

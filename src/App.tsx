@@ -40,10 +40,10 @@ function BoosterPopupApp() {
   useEffect(() => {
     let alive = true;
     api
-      .getSettings()
-      .then((s) => {
+      .getTheme()
+      .then((raw) => {
         if (!alive) return;
-        const t = normalizeTheme(s.theme);
+        const t = normalizeTheme(raw);
         setTheme(t);
         applySkinToRoot(t);
       })

@@ -167,14 +167,14 @@ fn build_diff_summary(
         .iter()
         .map(|d| (d.path.to_ascii_lowercase(), d.bytes))
         .collect();
-    // 若基线快照当年受条数上限截断，仅对比基线中已记录的路径，或明显高于基线末尾体积的新大目录，防未入榜目录误报暴涨
+    // 若基线快照当年受条数上限截断（当前上限 400，兼容旧版 80），仅对比基线中已记录的路径或显著新增目录
     let base_min_tracked = baseline
         .dirs
         .iter()
         .map(|d| d.bytes)
         .min()
         .unwrap_or(0);
-    let base_possibly_capped = baseline.dirs.len() >= 80;
+    let base_possibly_capped = baseline.dirs.len() >= 400 || baseline.dirs.len() == 80;
     let mut growers = Vec::new();
     for e in cur_entries {
         if e.hardlink_note || e.locked || e.path.is_empty() {
@@ -448,7 +448,7 @@ fn query_shadow_storage_c() -> Option<u64> {
     let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let exe = format!(r"{}\System32\vssadmin.exe", sys_root);
     let mut child = std::process::Command::new(&exe)
-        .args(["list", "shadowstorage", "/for=C:"])
+        .args(["list", "shadowstorage", "/on=C:"])
         .creation_flags(CREATE_NO_WINDOW)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -1112,41 +1112,36 @@ fn build_actions(inp: &ActionInputs<'_>) -> Vec<DiagnoseAction> {
     const GB: u64 = 1024 * 1024 * 1024;
 
     if inp.pagefile_bytes >= 4 * GB {
-        let est = if !inp.best_alt_drive.is_empty() && inp.best_alt_free_gb >= 25.0 {
-            inp.pagefile_bytes.saturating_sub(GB)
-        } else {
-            inp.pagefile_bytes / 2
-        };
         let (title, steps) = if !inp.best_alt_drive.is_empty() && inp.best_alt_free_gb >= 25.0 {
             (
-                format!("将虚拟内存迁移到 {} 盘", inp.best_alt_drive),
+                format!("按需评估是否将虚拟内存改由 {} 盘分担", inp.best_alt_drive),
                 vec![
+                    "默认推荐保持 Windows「自动管理」；仅当 C 盘空间非常紧张且无需蓝屏完整转储时，再考虑调整".into(),
                     "点击下方按钮打开「性能选项」，切到「高级」页并点击虚拟内存「更改」".into(),
-                    "取消勾选「自动管理所有驱动器的分页文件大小」；选中 C 盘设为「无分页文件」（或自定义 1024 MB 便于故障记录）并点「设置」".into(),
                     format!(
-                        "选中 {} 盘（当前剩余 {:.1} GB），设为「系统管理的大小」并点「设置」→ 确定，重启电脑即生效",
+                        "取消勾选「自动管理」后，可为 {} 盘（当前剩余 {:.1} GB）启用「系统管理的大小」，并按需缩小 C 盘分页文件（不建议在需排错或内存吃紧时彻底关闭 C 盘分页文件），确定后重启生效",
                         inp.best_alt_drive, inp.best_alt_free_gb
                     ),
                 ],
             )
         } else {
             (
-                "检查虚拟内存分页文件占用".into(),
+                "了解虚拟内存分页文件占用（建议保持系统管理）".into(),
                 vec![
-                    "点击下方按钮打开「性能选项 → 高级 → 虚拟内存 → 更改」".into(),
-                    "虚拟内存会在物理内存吃紧时自动膨胀；若日后加装更大内存或腾出其他分区，可将其改放到非系统盘".into(),
+                    "点击下方按钮可查看「性能选项 → 高级 → 虚拟内存 → 更改」".into(),
+                    "虚拟内存会在多开软件/大项目吃紧内存时自动膨胀，重启后通常会回落；为避免应用闪退与提交峰值不足，不建议直接关闭分页文件".into(),
                 ],
             )
         };
         actions.push(DiagnoseAction {
             id: "act_pagefile".into(),
             title,
-            priority_label: "最划算".into(),
-            priority: "high".into(),
-            estimate_text: format!("预计可省约 {}", fmt_size(est)),
-            estimate_bytes: est,
+            priority_label: "按需评估".into(),
+            priority: "medium".into(),
+            estimate_text: format!("当前占 {}（视负载与内存而定）", fmt_size(inp.pagefile_bytes)),
+            estimate_bytes: 0,
             why: format!(
-                "当前 C:\\pagefile.sys 单独占用了 {}，当你同时开很多网页、软件或大项目时它会自动涨大。",
+                "当前 C:\\pagefile.sys 占用了 {}，用于承载内存提交峰值与故障转储。调整前请确认内存余量充足。",
                 fmt_size(inp.pagefile_bytes)
             ),
             steps,
@@ -1231,21 +1226,20 @@ fn build_actions(inp: &ActionInputs<'_>) -> Vec<DiagnoseAction> {
 
     if let Some(sb) = inp.shadow_bytes {
         if sb >= 4 * GB {
-            let est = sb.saturating_sub(2 * GB);
             actions.push(DiagnoseAction {
                 id: "act_shadow".into(),
-                title: "收紧系统还原点占用上限".into(),
+                title: "检查并按需收紧系统还原点占用上限".into(),
                 priority_label: "推荐".into(),
                 priority: "medium".into(),
-                estimate_text: format!("预计可省约 {}", fmt_size(est)),
-                estimate_bytes: est,
+                estimate_text: format!("当前已占 {}（视设定上限而定）", fmt_size(sb)),
+                estimate_bytes: 0,
                 why: format!(
-                    "系统还原点与卷影副本已占 {}，每次装驱动或系统更新都会自动追加。",
+                    "C 盘卷影存储当前占用 {}，系统更新或驱动安装会自动创建还原点。注意：删除历史还原点不可逆。",
                     fmt_size(sb)
                 ),
                 steps: vec![
                     "点击下方按钮打开「系统保护」，选中 C 盘后点击「配置」".into(),
-                    "将「最大使用量」调至 2%～3%（约 5～8 GB），或点「删除」清掉较早的历史还原点".into(),
+                    "可按需下调「最大使用量」并应用（确认系统运行稳定后再考虑删除较早的还原点，此操作不可撤销）".into(),
                 ],
                 action_kind: "system_protection".into(),
                 action_label: "打开系统保护设置".into(),
@@ -1572,7 +1566,7 @@ pub fn run_c_diagnose(emit: &(dyn Fn(ScanProgress) + Sync)) -> Result<DiskDiagno
                 note: if elevated {
                     "当前未能读取该卷的卷影存储统计，你仍可点击「系统保护」设置查看还原点占用"
                 } else {
-                    "以管理员身份运行 Cleaner 后可自动读取还原点真实占用"
+                    "以管理员身份运行 Cleara 后可自动读取还原点真实占用"
                 }
                 .into(),
                 can_open: false,
@@ -1946,6 +1940,7 @@ Shadow Copy Storage association
             downloads_entry: None,
         });
         assert_eq!(acts[0].id, "act_pagefile");
+        assert_eq!(acts[0].priority, "medium");
         assert!(acts[0].title.contains("F:"));
         assert!(acts.iter().any(|a| a.id == "act_hiberfil" && a.command == "powercfg /h off"));
         assert!(acts.iter().any(|a| a.id == "act_shadow"));

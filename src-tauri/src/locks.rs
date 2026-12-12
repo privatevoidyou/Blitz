@@ -179,7 +179,10 @@ mod tests {
         println!("占用进程: {:?}", procs);
         assert!(!procs.is_empty(), "应当检测到占用进程");
         assert!(
-            procs.iter().any(|s| s.to_lowercase().contains("cleaner") || s.starts_with("PID ")),
+            procs.iter().any(|s| {
+                let low = s.to_lowercase();
+                low.contains("cleara") || low.contains("cleaner") || s.starts_with("PID ")
+            }),
             "进程名不应因结构体对齐错位被截断: {:?}",
             procs
         );

@@ -183,10 +183,17 @@ export function DuplicatesView() {
       ) : result.groups.length === 0 ? (
         <div className="empty-glass glass-card">
           <div className="empty-orb">
-            <Icon name="check" />
+            <Icon name={result.truncated ? 'warn' : 'check'} />
           </div>
-          <b>未发现 ≥ {result.minMb} MB 的重复文件</b>
-          <p>共扫描 {result.scannedFiles.toLocaleString()} 个文件，用时 {(result.elapsedMs / 1000).toFixed(1)}s。</p>
+          <b>
+            {result.truncated
+              ? `扫描已达 30 秒预算，暂未完成全部 ≥ ${result.minMb} MB 文件比对`
+              : `未发现 ≥ ${result.minMb} MB 的重复文件`}
+          </b>
+          <p>
+            已扫描 {result.scannedFiles.toLocaleString()} 个文件，用时 {(result.elapsedMs / 1000).toFixed(1)}s。
+            {result.truncated ? '建议减少勾选目录或调高单文件阈值后重新查重。' : ''}
+          </p>
         </div>
       ) : (
         <>
@@ -397,6 +404,8 @@ export function ArchiveView() {
 
   const loadPlan = useCallback(async () => {
     const mySeq = ++reqSeqRef.current;
+    setPlan(null);
+    setEnabledGroups({});
     setLoading(true);
     try {
       const [p, b] = await Promise.all([
@@ -702,6 +711,7 @@ export function TreemapView() {
       const mySeq = ++treeSeqRef.current;
       setRoot(clean);
       setPathInput(clean);
+      setTree(null);
       setLoading(true);
       setHovered(null);
       try {
@@ -710,6 +720,7 @@ export function TreemapView() {
         setTree(res);
       } catch (e) {
         if (mySeq !== treeSeqRef.current) return;
+        setTree(null);
         toast_(`分析失败：${String(e)}`);
       } finally {
         if (mySeq === treeSeqRef.current) {
@@ -748,6 +759,9 @@ export function TreemapView() {
             <h2>
               空间分布
               {tree ? <span className="view-stat">{tree.totalText}</span> : null}
+              {tree?.truncated ? (
+                <span className="view-stat">已达 18s 预算（部分统计）</span>
+              ) : null}
             </h2>
           <p>点击任意色块下钻目录；已自动跳过 NTFS 目录联接，已搬家软件不会被重复计入 C 盘。</p>
         </div>

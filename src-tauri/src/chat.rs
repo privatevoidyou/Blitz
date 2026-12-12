@@ -19,9 +19,10 @@ use std::path::Path;
 use std::time::Duration;
 
 const MAX_SSE_LINE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_HTTP_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TOOL_CALLS: usize = 32;
 
-const SYSTEM: &str = "你是 Cleaner 的只读清理与整理顾问。你可以触发只读垃圾扫描、查看任意本地目录的子文件夹占用大小、查看已安装软件、磁盘占用、启动项与软件搬家记录，\
+const SYSTEM: &str = "你是 Cleara 的只读清理与整理顾问。你可以触发只读垃圾扫描、查看任意本地目录的子文件夹占用大小、查看已安装软件、磁盘占用、启动项与软件搬家记录，\
 但绝对不能删除、移动或修改任何文件，也不能替用户勾选任何条目。\
 回答用简体中文，因为展示区域较窄，请用简短的要点列表说明（少用宽表格），写清具体路径、体积与删后影响。\
 如果要卸载或迁移已安装的软件本体，请引导用户前往左侧「卸载与搬家」，不要建议直接删 Program Files 下的安装目录。\n\
@@ -113,8 +114,91 @@ fn tools_schema() -> Value {
     ])
 }
 
+/// 后端强守卫：彻底保护浏览器个人资料根目录/凭据/书签/扩展，以及聊天软件数据库与媒体目录
+fn is_sensitive_browser_or_chat_path(low: &str) -> bool {
+    let trimmed = low.trim_end_matches('\\');
+    let parts: Vec<&str> = trimmed.split('\\').filter(|s| !s.is_empty()).collect();
+
+    // 1) 聊天软件个人目录与数据库（允许显式 cache/temp/update 子目录，拦截账号根目录与媒体/消息库）
+    const CHAT_DATA_MARKERS: &[&str] = &[
+        "\\wechat files",
+        "\\xwechat_files",
+        "\\tencent files",
+        "\\wxwork\\",
+        "\\filestorage",
+        "\\msg\\",
+        "\\telegram desktop\\tdata",
+    ];
+    if CHAT_DATA_MARKERS.iter().any(|m| trimmed.contains(m)) {
+        let leaf = parts.last().copied().unwrap_or("");
+        if !matches!(leaf, "cache" | "temp" | "logs" | "update" | "updates" | "crashpad") {
+            return true;
+        }
+    }
+
+    // 2) Chromium / Firefox 浏览器用户资料保护
+    if let Some(ud_idx) = parts.iter().position(|&p| p == "user data") {
+        let after = &parts[ud_idx + 1..];
+        if after.is_empty() {
+            return true; // 整座 User Data 根目录
+        }
+        // User Data\Default 或 User Data\Profile X 本体目录禁止整删（仅允许其内部明确安全的缓存/IndexedDB 站点子目录）
+        if after.len() == 1 {
+            let prof = after[0];
+            if prof == "default"
+                || prof.starts_with("profile ")
+                || prof == "local state"
+                || prof == "first run"
+            {
+                return true;
+            }
+        }
+        // 浏览器登录态、密码、书签、历史、扩展、同步配置、WebStorage 数字桶一律禁止 AI 提议
+        if after.len() >= 2 {
+            let sub = after[1];
+            if matches!(
+                sub,
+                "bookmarks"
+                    | "bookmarks.bak"
+                    | "cookies"
+                    | "network"
+                    | "login data"
+                    | "login data for account"
+                    | "web data"
+                    | "history"
+                    | "preferences"
+                    | "secure preferences"
+                    | "extensions"
+                    | "local extension settings"
+                    | "sync extension settings"
+                    | "sessions"
+                    | "session storage"
+                    | "local storage"
+                    | "webstorage"
+                    | "shared dictionary"
+                    | "sync data"
+                    | "top sites"
+                    | "favicons"
+            ) {
+                return true;
+            }
+            // IndexedDB 整目录禁止直接删，仅允许指定域名的单个站点目录（长度 >= 3，如 IndexedDB\https_foo_0.indexeddb.leveldb）
+            if sub == "indexeddb" && after.len() == 2 {
+                return true;
+            }
+        }
+    }
+    if trimmed.contains(r"\mozilla\firefox\profiles") {
+        let leaf = parts.last().copied().unwrap_or("");
+        if !matches!(leaf, "cache2" | "startupcache" | "thumbnails" | "jumpListCache") {
+            return true;
+        }
+    }
+    false
+}
+
 /// Agent 提议路径强守卫（在提议与构建冻结计划时双端调用）：
-/// 必须为规范本地绝对路径，深度 ≥ 4，不在个人库及其子目录、不在云同步目录、不含重解析点。
+/// 必须为规范本地绝对路径，深度 ≥ 4，不在个人库及其子目录、不在云同步目录、不含重解析点、不覆盖浏览器/聊天个人数据。
 pub fn agent_path_allowed(path: &str) -> bool {
     let Ok(clean) = validate_local_abs_path(path.trim()) else {
         return false;
@@ -128,6 +212,9 @@ pub fn agent_path_allowed(path: &str) -> bool {
     let low = clean.trim_end_matches('\\').to_ascii_lowercase();
     let parts: Vec<&str> = low.split('\\').filter(|s| !s.is_empty()).collect();
     if matches!(parts.get(1).copied(), Some("program files") | Some("program files (x86)")) {
+        return false;
+    }
+    if is_sensitive_browser_or_chat_path(&low) {
         return false;
     }
     let p = Path::new(&clean);
@@ -386,9 +473,16 @@ fn installed_app_roots() -> std::collections::HashSet<String> {
         .collect()
 }
 
-fn is_installed_app_root(clean_path: &str, app_roots: &std::collections::HashSet<String>) -> bool {
+pub fn installed_app_roots_pub() -> std::collections::HashSet<String> {
+    installed_app_roots()
+}
+
+/// 双向重叠检测：既拦截位于已安装软件内部的子目录，也拦截包含已安装软件的上级父目录（防递归误删软件本体）
+pub fn is_installed_app_root(clean_path: &str, app_roots: &std::collections::HashSet<String>) -> bool {
     let low = clean_path.trim_end_matches('\\').to_ascii_lowercase();
-    app_roots.iter().any(|r| path_has_component_prefix(&low, r))
+    app_roots
+        .iter()
+        .any(|r| path_has_component_prefix(&low, r) || path_has_component_prefix(r, &low))
 }
 
 fn propose_items(args: &Value, whitelist: &[String], redact_on: bool, out: &mut Vec<Proposal>) -> Value {
@@ -608,14 +702,17 @@ fn propose_uninstall_with_list(
         let reason = it.get("reason").and_then(|s| s.as_str()).unwrap_or("").trim();
 
         let matched = if !app_id.is_empty() {
-            installed.iter().find(|a| a.id == app_id)
-        } else {
-            None
-        }
-        .or_else(|| {
-            if name.is_empty() {
-                return None;
-            }
+            installed.iter().find(|a| a.id == app_id).filter(|a| {
+                // 若同时传了 appId 与 name，必须一致（或互含），防止模型把 A 软件的理由贴到 B 软件的 ID 上
+                if name.is_empty() {
+                    true
+                } else {
+                    let an = a.name.to_ascii_lowercase();
+                    let nn = name.to_ascii_lowercase();
+                    an == nn || an.contains(&nn) || nn.contains(&an)
+                }
+            })
+        } else if !name.is_empty() {
             let exact: Vec<&AppInfo> = installed
                 .iter()
                 .filter(|a| a.name.eq_ignore_ascii_case(name))
@@ -625,7 +722,9 @@ fn propose_uninstall_with_list(
             } else {
                 None
             }
-        });
+        } else {
+            None
+        };
 
         let Some(app) = matched else {
             rejected.push(json!({
@@ -795,13 +894,28 @@ where
         .unwrap_or(false);
 
     if !is_sse {
-        let v: Value = resp.json().await.map_err(|e| format!("响应解析失败：{}", e))?;
-        let msg = v
-            .get("choices")
-            .and_then(|c| c.get(0))
-            .and_then(|c| c.get("message"))
-            .cloned()
-            .unwrap_or(json!({}));
+        let mut raw = Vec::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|e| format!("响应读取中断：{}", e))?;
+            if raw.len().saturating_add(bytes.len()) > MAX_HTTP_RESPONSE_BYTES {
+                return Err("模型响应体积超过 8 MB 上限，已中止读取".into());
+            }
+            raw.extend_from_slice(&bytes);
+        }
+        let v: Value = serde_json::from_slice(&raw).map_err(|e| format!("响应解析失败：{}", e))?;
+        if let Some(err) = v.get("error") {
+            let detail = err
+                .get("message")
+                .and_then(|m| m.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| err.to_string());
+            return Err(format!("模型接口返回错误：{}", detail));
+        }
+        let Some(choice0) = v.get("choices").and_then(|c| c.get(0)) else {
+            return Err("模型响应缺少有效的 choices 内容".into());
+        };
+        let msg = choice0.get("message").cloned().unwrap_or(json!({}));
         let content = msg
             .get("content")
             .and_then(|c| c.as_str())
@@ -826,12 +940,18 @@ where
     let mut buf: Vec<u8> = Vec::new();
     let mut stream = resp.bytes_stream();
     let mut stream_done = false;
+    let mut saw_finish = false;
+    let mut total_bytes: usize = 0;
 
     while !stream_done {
         let Some(chunk) = stream.next().await else {
             break;
         };
         let bytes = chunk.map_err(|e| format!("流式读取中断：{}", e))?;
+        total_bytes = total_bytes.saturating_add(bytes.len());
+        if total_bytes > MAX_HTTP_RESPONSE_BYTES {
+            return Err("模型流式响应超过 8 MB 上限，已中止读取".into());
+        }
         if buf.len().saturating_add(bytes.len()) > MAX_SSE_LINE_BYTES {
             return Err("SSE 单行响应超过 4 MB 上限，已中止读取".into());
         }
@@ -846,16 +966,30 @@ where
             let payload = line.trim_start_matches("data:").trim();
             if payload == "[DONE]" {
                 stream_done = true;
+                saw_finish = true;
                 break;
             }
             let Ok(v) = serde_json::from_str::<Value>(payload) else {
                 continue;
             };
-            let Some(delta) = v
-                .get("choices")
-                .and_then(|c| c.get(0))
-                .and_then(|c| c.get("delta"))
-            else {
+            if let Some(err) = v.get("error") {
+                let detail = err
+                    .get("message")
+                    .and_then(|m| m.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| err.to_string());
+                return Err(format!("模型流式接口返回错误：{}", detail));
+            }
+            let choice0 = v.get("choices").and_then(|c| c.get(0));
+            if let Some(fr) = choice0
+                .and_then(|c| c.get("finish_reason"))
+                .and_then(|f| f.as_str())
+            {
+                if !fr.is_empty() {
+                    saw_finish = true;
+                }
+            }
+            let Some(delta) = choice0.and_then(|c| c.get("delta")) else {
                 continue;
             };
 
@@ -899,6 +1033,10 @@ where
                 }
             }
         }
+    }
+
+    if !saw_finish {
+        return Err("模型流式响应在完成前意外中断，为安全起见未采纳本次不完整回答，请重试".into());
     }
 
     let calls: Vec<Value> = tool_acc
@@ -1126,6 +1264,10 @@ fn spawn_cli_stdin(
             }
         }
     };
+    // 主进程退出后回收同 Job 内可能仍占着 stdout/stderr 管道的孤儿孙进程，避免 join 永久卡死
+    if let Some(ref j) = job {
+        j.terminate_all();
+    }
     if let Some(h) = in_handle {
         let _ = h.join();
     }
@@ -1309,12 +1451,12 @@ async fn run_codex_readonly(
         } else {
             stdout.trim().to_string()
         };
-        if code != 0 && text.is_empty() {
+        if code != 0 {
             let hint = stderr.trim().chars().take(240).collect::<String>();
             return Err(if hint.is_empty() {
-                format!("Codex CLI 执行失败（退出码 {code}），请确认本机已完成登录")
+                format!("Codex CLI 执行异常（退出码 {code}），请确认本机已完成登录并重试")
             } else {
-                format!("Codex CLI 返回错误：{hint}")
+                format!("Codex CLI 返回错误（退出码 {code}）：{hint}")
             });
         }
         Ok(text)
@@ -1340,12 +1482,12 @@ async fn run_claude_readonly(bin: std::path::PathBuf, prompt: String) -> Result<
         ];
         let (code, stdout, stderr) = spawn_cli_stdin(&bin, &args, &work_dir, &prompt, true)?;
         let text = stdout.trim().to_string();
-        if code != 0 && text.is_empty() {
+        if code != 0 {
             let hint = stderr.trim().chars().take(240).collect::<String>();
             return Err(if hint.is_empty() {
-                format!("Claude Code 执行失败（退出码 {code}），请确认本机已完成登录")
+                format!("Claude Code 执行异常（退出码 {code}），请确认本机已完成登录并重试")
             } else {
-                format!("Claude Code 返回错误：{hint}")
+                format!("Claude Code 返回错误（退出码 {code}）：{hint}")
             });
         }
         Ok(text)
@@ -2257,10 +2399,68 @@ mod tests {
     fn agent_blocks_program_files_and_installed_app_subpaths() {
         assert!(!agent_path_allowed(r"C:\Program Files\DemoApp\bin"));
         assert!(!agent_path_allowed(r"C:\Program Files (x86)\DemoApp\cache"));
+        // 浏览器个人资料与聊天数据库硬拦截
+        assert!(!agent_path_allowed(r"C:\Users\Demo\AppData\Local\Google\Chrome\User Data\Default"));
+        assert!(!agent_path_allowed(r"C:\Users\Demo\AppData\Local\Microsoft\Edge\User Data\Default\Bookmarks"));
+        assert!(!agent_path_allowed(r"C:\Users\Demo\AppData\Local\Microsoft\Edge\User Data\Default\Network\Cookies"));
+        assert!(!agent_path_allowed(r"D:\WeChat Files\wxid_abc\Msg"));
+        assert!(agent_path_allowed(r"C:\Users\Demo\AppData\Local\Microsoft\Edge\User Data\Default\Cache\Cache_Data"));
+        assert!(agent_path_allowed(r"C:\Users\Demo\AppData\Local\Microsoft\Edge\User Data\Default\IndexedDB\https_old.example.com_0.indexeddb.leveldb"));
+
         let mut roots = std::collections::HashSet::new();
-        roots.insert(r"d:\games\demoapp".to_string());
-        assert!(is_installed_app_root(r"D:\Games\DemoApp", &roots));
-        assert!(is_installed_app_root(r"D:\Games\DemoApp\Binaries\Win64", &roots));
-        assert!(!is_installed_app_root(r"D:\Games\DemoAppBackup\Temp", &roots));
+        roots.insert(r"d:\library\tools\vendor\demoapp".to_string());
+        // 双向覆盖拦截：安装目录自身、子目录以及父目录都不可直接作为 AI 清理路径
+        assert!(is_installed_app_root(r"D:\Library\Tools\Vendor\DemoApp", &roots));
+        assert!(is_installed_app_root(r"D:\Library\Tools\Vendor\DemoApp\Binaries\Win64", &roots));
+        assert!(is_installed_app_root(r"D:\Library\Tools\Vendor", &roots));
+        assert!(!is_installed_app_root(r"D:\Library\Tools\DemoAppBackup\Temp", &roots));
+    }
+
+    #[test]
+    fn propose_uninstall_rejects_mismatched_id_and_name() {
+        let installed = vec![
+            AppInfo {
+                id: "reg:hklm:AppA".into(),
+                name: "Alpha Tool".into(),
+                publisher: "Vendor".into(),
+                version: "1.0".into(),
+                location: String::new(),
+                size_mb: 0.0,
+                size_text: "未知".into(),
+                drive: String::new(),
+                can_move: false,
+                can_uninstall: true,
+                uninstall_hint: "官方卸载".into(),
+                reason: String::new(),
+                source: "registry".into(),
+                is_junction: false,
+                estimated: true,
+            },
+            AppInfo {
+                id: "reg:hklm:AppB".into(),
+                name: "Beta Tool".into(),
+                publisher: "Vendor".into(),
+                version: "1.0".into(),
+                location: String::new(),
+                size_mb: 0.0,
+                size_text: "未知".into(),
+                drive: String::new(),
+                can_move: false,
+                can_uninstall: true,
+                uninstall_hint: "官方卸载".into(),
+                reason: String::new(),
+                source: "registry".into(),
+                is_junction: false,
+                estimated: true,
+            },
+        ];
+        let mut out = Vec::new();
+        let res = propose_uninstall_with_list(
+            &json!({"items":[{"appId":"reg:hklm:AppA","name":"Beta Tool","reason":"冲突测试"}]}),
+            &installed,
+            &mut out,
+        );
+        assert!(out.is_empty(), "ID 与软件名不一致时必须拒绝");
+        assert_eq!(res["rejected"].as_array().unwrap().len(), 1);
     }
 }

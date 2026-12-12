@@ -259,6 +259,9 @@ export interface CleanItemStat {
 export interface LastCleanSummary {
   freedBytes: number;
   deletedFiles: number;
+  deleteMode?: 'permanent' | 'recycle';
+  failedCount?: number;
+  skippedCount?: number;
   at: number;
 }
 
@@ -576,7 +579,7 @@ export interface BoosterGroup {
 
 export interface ListeningPort {
   pid: number;
-  created100ns: number;
+  created100ns: string;
   port: number;
   protocol: string;
   localAddr: string;

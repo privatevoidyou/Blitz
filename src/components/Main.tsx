@@ -371,14 +371,24 @@ export function Main() {
                   <Icon name="check" />
                 </span>
                 <b>
-                  {lastClean.deletedFiles > 0
-                    ? `清理完成，已释放 ${fmtBytes(lastClean.freedBytes)}`
-                    : '清理完成'}
+                  {lastClean.failedCount && lastClean.failedCount > 0
+                    ? `部分清理完成（失败 ${lastClean.failedCount} 个）`
+                    : lastClean.deletedFiles > 0
+                      ? lastClean.deleteMode === 'recycle'
+                        ? `已移入回收站 ${fmtBytes(lastClean.freedBytes)}`
+                        : `清理完成，已释放 ${fmtBytes(lastClean.freedBytes)}`
+                      : (lastClean.skippedCount ?? 0) > 0
+                        ? '目标文件正被占用，已安全跳过'
+                        : '清理完成'}
                 </b>
                 <p>
-                  {lastClean.deletedFiles > 0
-                    ? `共清理 ${lastClean.deletedFiles.toLocaleString()} 个文件，明细已保存在「设置 → 清理记录」。`
-                    : '当前可安全清理的垃圾已清空，需要时可随时重新扫描。'}
+                  {lastClean.failedCount && lastClean.failedCount > 0
+                    ? `已处理 ${lastClean.deletedFiles.toLocaleString()} 个文件，失败明细请查看「设置 → 清理记录」。`
+                    : lastClean.deletedFiles > 0
+                      ? `共处理 ${lastClean.deletedFiles.toLocaleString()} 个文件，明细已保存在「设置 → 清理记录」。`
+                      : (lastClean.skippedCount ?? 0) > 0
+                        ? '关闭正在使用这些缓存的软件后可重新扫描清理。'
+                        : '当前可安全清理的垃圾已清空，需要时可随时重新扫描。'}
                 </p>
               </>
             ) : (

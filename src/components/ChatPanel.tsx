@@ -362,7 +362,7 @@ export function ChatPanel() {
 
   useEffect(() => {
     const applyClamped = () => {
-      const maxW = Math.min(580, Math.max(300, window.innerWidth - 560));
+      const maxW = Math.min(580, Math.max(300, window.innerWidth - 610));
       try {
         const saved = Number(window.localStorage.getItem('cleaner.chatWidth'));
         if (Number.isFinite(saved) && saved >= 300) {
@@ -396,7 +396,7 @@ export function ChatPanel() {
     const startW = aside ? aside.getBoundingClientRect().width : 376;
     setDragging(true);
     const onMove = (ev: PointerEvent) => {
-      const maxW = Math.min(580, Math.max(300, window.innerWidth - 560));
+      const maxW = Math.min(580, Math.max(300, window.innerWidth - 610));
       const next = Math.round(Math.min(maxW, Math.max(300, startW + (startX - ev.clientX))));
       document.documentElement.style.setProperty('--chat-w', `${next}px`);
     };

@@ -106,6 +106,7 @@ const PROTECTED_STEMS: &[&str] = &[
     "werfault",
     "werfaultsecure",
     "cleaner",
+    "cleara",
 ];
 
 #[link(name = "kernel32")]
@@ -645,20 +646,30 @@ pub fn load_config() -> BoosterConfig {
     load_config_at(&config_path())
 }
 
-fn load_config_at(path: &Path) -> BoosterConfig {
+/// 严格读取（fail-closed）：终止进程与释放端口前使用，配置文件损坏或为重解析点时绝不静默丢失白名单
+pub fn load_config_strict() -> Result<BoosterConfig, String> {
+    load_config_strict_at(&config_path())
+}
+
+fn load_config_strict_at(path: &Path) -> Result<BoosterConfig, String> {
     use std::os::windows::fs::MetadataExt;
     if std::fs::symlink_metadata(path)
         .map(|m| (m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
         .unwrap_or(false)
     {
-        return BoosterConfig::default();
+        return Err("内存加速配置文件为重解析点，为防止白名单保护失效已中止操作".into());
     }
     match std::fs::read_to_string(path) {
         Ok(txt) => serde_json::from_str::<BoosterConfig>(txt.trim_start_matches('\u{feff}'))
             .map(normalize_cfg)
-            .unwrap_or_default(),
-        Err(_) => BoosterConfig::default(),
+            .map_err(|e| format!("内存加速配置文件损坏，为保护白名单进程已中止操作：{e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BoosterConfig::default()),
+        Err(e) => Err(format!("无法读取内存加速配置文件（已保守中止）：{e}")),
     }
+}
+
+fn load_config_at(path: &Path) -> BoosterConfig {
+    load_config_strict_at(path).unwrap_or_default()
 }
 
 pub fn save_config(cfg: BoosterConfig) -> Result<BoosterConfig, String> {
@@ -897,7 +908,7 @@ fn protected_reason(
     win_prefix: &str,
 ) -> Option<&'static str> {
     if self_family.contains(&p.pid) {
-        return Some("Cleaner 自身");
+        return Some("Cleara 自身");
     }
     if p.pid <= 4 || p.critical {
         return Some("系统关键进程");
@@ -1398,7 +1409,7 @@ pub fn scan_booster() -> BoosterSnapshot {
         };
         ports.push(ListeningPort {
             pid: l.pid,
-            created_100ns: p.created_100ns.unwrap_or(0),
+            created_100ns: p.created_100ns.map(|v| v.to_string()).unwrap_or_default(),
             port: l.port,
             protocol: l.protocol.into(),
             scope: classify_bind_scope(&l.local_addr).into(),
@@ -1577,7 +1588,7 @@ pub fn trim_group_memory(key: &str) -> Result<String, String> {
     if target_key.is_empty() {
         return Err("无效的程序标识".into());
     }
-    let cfg = load_config();
+    let cfg = load_config_strict()?;
     let self_pid = std::process::id();
     let my_session = session_of(self_pid).unwrap_or(1);
     let win_prefix = windows_dir_prefix();
@@ -1617,12 +1628,21 @@ pub fn trim_group_memory(key: &str) -> Result<String, String> {
     ))
 }
 
-/// 精确安全释放单个监听端口所属进程（严格校验 PID + created_100ns，绝不触碰系统/关键/白名单/自身进程）
-pub fn kill_port_process(pid: u32, expected_created: u64, kill_children: bool) -> Result<String, String> {
+/// 精确安全释放单个监听端口所属进程（严格校验 PID + 64位十进制 created_100ns + 实时端口监听归属）
+pub fn kill_port_process(
+    pid: u32,
+    expected_created_str: &str,
+    expected_port: u16,
+    kill_children: bool,
+) -> Result<String, String> {
+    let expected_created = expected_created_str
+        .trim()
+        .parse::<u64>()
+        .unwrap_or(0);
     if pid <= 4 || expected_created == 0 {
         return Err("该进程受系统保护，禁止结束".into());
     }
-    let cfg = load_config();
+    let cfg = load_config_strict()?;
     let self_pid = std::process::id();
     let my_session = session_of(self_pid).unwrap_or(1);
     let win_prefix = windows_dir_prefix();
@@ -1636,6 +1656,12 @@ pub fn kill_port_process(pid: u32, expected_created: u64, kill_children: bool) -
     };
     if target.created_100ns != Some(expected_created) {
         return Err("该进程已更换，为防止误杀已中止操作，请刷新列表".into());
+    }
+    if expected_port > 0 {
+        let listeners = enum_tcp_listeners();
+        if !listeners.iter().any(|l| l.pid == pid && l.port == expected_port) {
+            return Err(format!("进程 PID {} 已不再监听端口 :{}，无需结束", pid, expected_port));
+        }
     }
     if let Some(reason) = protected_reason(target, &self_family, my_session, &win_prefix) {
         return Err(format!("拒绝结束：{}", reason));
@@ -1672,7 +1698,7 @@ pub fn kill_port_process(pid: u32, expected_created: u64, kill_children: bool) -
     pids.sort_unstable();
     pids.dedup();
 
-    // 若该进程带有可见窗口，先温和发 WM_CLOSE 并等待进程真实退出（最多 4 秒）；窗口仍在则视为待保存完整保留
+    // 先温和发 WM_CLOSE 并等待进程真实退出；不论此前可见还是隐藏，强杀前统一复查可见保存框
     let mut sent_close_vis = false;
     let mut sent_close_hidden = false;
     for &p_id in &pids {
@@ -1701,7 +1727,7 @@ pub fn kill_port_process(pid: u32, expected_created: u64, kill_children: bool) -
         let wait = if sent_close_vis {
             Duration::from_secs(4)
         } else {
-            Duration::from_millis(1500)
+            Duration::from_millis(2000)
         };
         while start.elapsed() < wait {
             if !pid_cts.iter().any(|&(p_id, ct)| is_pid_alive_same(p_id, ct)) {
@@ -1709,12 +1735,10 @@ pub fn kill_port_process(pid: u32, expected_created: u64, kill_children: bool) -
             }
             std::thread::sleep(GRACEFUL_POLL);
         }
-        if sent_close_vis {
-            let final_vis = collect_window_inventory().visible;
-            if pids.iter().any(|p_id| final_vis.contains_key(p_id)) {
-                return Err("该程序仍有可见窗口停留（可能有未保存内容），已为你完整保留".into());
-            }
-        }
+    }
+    let final_vis = collect_window_inventory().visible;
+    if pids.iter().any(|p_id| final_vis.contains_key(p_id)) {
+        return Err("该程序仍有可见窗口停留（可能有未保存内容），已为你完整保留".into());
     }
 
     let mut closed = 0usize;
@@ -1739,13 +1763,16 @@ pub fn kill_port_process(pid: u32, expected_created: u64, kill_children: bool) -
     }
 
     let label = friendly_app_name(target.path.as_deref(), &target.exe_name);
-    if closed == 0 && denied > 0 {
-        return Err(format!("无法结束「{}」（权限不足，请确认以管理员身份运行）", label));
+    if closed == 0 {
+        if denied > 0 {
+            return Err(format!("无法结束「{}」（权限不足，请确认以管理员身份运行）", label));
+        }
+        return Err(format!("「{}」状态已变化，未执行强制结束，请刷新端口列表", label));
     }
     Ok(format!(
         "已释放端口并结束「{}」（{} 个进程，释放约 {}）",
         label,
-        closed.max(1),
+        closed,
         fmt_size(freed)
     ))
 }
@@ -1757,7 +1784,25 @@ pub fn run_boost(
     deep_trim: bool,
 ) -> BoostReport {
     let before_mem = mem_status();
-    let cfg = load_config();
+    let cfg = match load_config_strict() {
+        Ok(c) => c,
+        Err(err) => {
+            return BoostReport {
+                closed_groups: 0,
+                closed_procs: 0,
+                closed_bytes: 0,
+                retained_groups: 0,
+                trimmed_procs: 0,
+                trimmed_bytes: 0,
+                deep_trimmed: false,
+                denied_count: 0,
+                real_avail_gain: 0,
+                before_percent: before_mem.percent,
+                after_percent: before_mem.percent,
+                summary: err,
+            };
+        }
+    };
     let target_keys: BTreeSet<String> = match selected_keys {
         Some(list) => list
             .into_iter()
@@ -1874,7 +1919,7 @@ pub fn run_boost(
         }
     }
 
-    let after_wait_vis = if any_vis_close {
+    let after_wait_vis = if !pending.is_empty() {
         collect_window_inventory().visible
     } else {
         HashMap::new()
@@ -1887,10 +1932,11 @@ pub fn run_boost(
     let mut denied_count = 0usize;
 
     for g in pending {
-        let still_has_window = g.sent_close_vis
-            && g.all_pids
-                .iter()
-                .any(|(pid, _, _)| after_wait_vis.contains_key(pid));
+        // 统一复查任何残留或新弹出的可见窗口（如保存提示框），绝不强杀仍有可见窗口的程序
+        let still_has_window = g
+            .all_pids
+            .iter()
+            .any(|(pid, _, _)| after_wait_vis.contains_key(pid));
         if still_has_window {
             retained_groups += 1;
             for (pid, _, _) in g.all_pids {
@@ -2056,9 +2102,19 @@ mod tests {
         cfg.whitelist.insert("WeChat.EXE".into());
         save_config_at(&p, cfg).unwrap();
         let loaded = load_config_at(&p);
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(loaded.checked.contains(r"c:\apps\demo.exe"));
         assert!(loaded.whitelist.contains("wechat.exe"));
+
+        // 损坏的 booster.json 在严格模式下必须报错，绝不能悄悄回退为空白名单
+        std::fs::write(&p, b"{ broken json").unwrap();
+        assert!(load_config_strict_at(&p).is_err());
+
+        // 64 位 FILETIME 十进制字符串往返不能丢精度（超出 JS Number.MAX_SAFE_INTEGER）
+        let ft: u64 = 134_125_768_912_345_671;
+        let as_str = ft.to_string();
+        assert_eq!(as_str.parse::<u64>().unwrap(), ft);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

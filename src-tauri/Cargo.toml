@@ -1,5 +1,5 @@
 [package]
-name = "cleaner"
+name = "cleara"
 version = "0.4.0"
 description = "Clean, ad-free Windows disk cleaner, C-drive diagnostics, app uninstaller/mover, and resident memory & port booster"
 license = "MIT"

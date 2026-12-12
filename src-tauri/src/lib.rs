@@ -526,13 +526,23 @@ async fn run_cleanup(
             frozen.whitelist.push(w);
         }
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    let cleaned_agent_ids: HashSet<String> = frozen
+        .files
+        .iter()
+        .filter(|f| f.cat == "agent")
+        .map(|f| f.item_id.clone())
+        .collect();
+    let res = tauri::async_runtime::spawn_blocking(move || {
         job::run_frozen_cleanup_with_progress(frozen, &mut |p| {
             let _ = app.emit("clean-progress", p);
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    if !cleaned_agent_ids.is_empty() && res.error.is_empty() {
+        lock_or_recover(&state.proposals).retain(|p| !cleaned_agent_ids.contains(&p.id));
+    }
+    Ok(res)
 }
 
 #[tauri::command]
@@ -585,7 +595,9 @@ async fn chat_send(
     if !reply.proposals.is_empty() {
         let mut store = lock_or_recover(&state.proposals);
         for p in &reply.proposals {
-            if !store.iter().any(|x| x.path.eq_ignore_ascii_case(&p.path)) {
+            if let Some(existing) = store.iter_mut().find(|x| x.path.eq_ignore_ascii_case(&p.path)) {
+                *existing = p.clone();
+            } else {
                 store.push(p.clone());
             }
         }
@@ -622,7 +634,9 @@ async fn chat_send_stream(
     if !reply.proposals.is_empty() {
         let mut store = lock_or_recover(&state.proposals);
         for p in &reply.proposals {
-            if !store.iter().any(|x| x.path.eq_ignore_ascii_case(&p.path)) {
+            if let Some(existing) = store.iter_mut().find(|x| x.path.eq_ignore_ascii_case(&p.path)) {
+                *existing = p.clone();
+            } else {
                 store.push(p.clone());
             }
         }
@@ -640,7 +654,9 @@ async fn extract_chat_proposals(
     if !res.proposals.is_empty() {
         let mut store = lock_or_recover(&state.proposals);
         for p in &res.proposals {
-            if !store.iter().any(|x| x.path.eq_ignore_ascii_case(&p.path)) {
+            if let Some(existing) = store.iter_mut().find(|x| x.path.eq_ignore_ascii_case(&p.path)) {
+                *existing = p.clone();
+            } else {
                 store.push(p.clone());
             }
         }
@@ -905,7 +921,7 @@ async fn booster_run(
     .map_err(|e| e.to_string())?;
     if let Some(tray) = app.tray_by_id("cleaner-tray") {
         let _ = tray.set_tooltip(Some(format!(
-            "Cleaner · 内存 {}%（左键打开加速，右键菜单）",
+            "Cleara · 内存 {}%（左键打开加速，右键菜单）",
             rep.after_percent
         )));
     }
@@ -923,14 +939,20 @@ async fn booster_trim_group(app: tauri::AppHandle, key: String) -> Result<String
 }
 
 #[tauri::command]
+fn get_theme() -> String {
+    settings::load().theme
+}
+
+#[tauri::command]
 async fn booster_kill_port(
     app: tauri::AppHandle,
     pid: u32,
-    created_100ns: u64,
+    created_100ns: String,
+    port: u16,
     kill_children: bool,
 ) -> Result<String, String> {
     let msg = tauri::async_runtime::spawn_blocking(move || {
-        booster::kill_port_process(pid, created_100ns, kill_children)
+        booster::kill_port_process(pid, &created_100ns, port, kill_children)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -952,9 +974,25 @@ fn show_main_window(app: tauri::AppHandle) {
     show_main(&app);
 }
 
-#[tauri::command]
-fn quit_app(app: tauri::AppHandle) {
+fn try_exit_safely(app: &tauri::AppHandle) -> bool {
+    use tauri::Manager;
+    if let Some(st) = app.try_state::<AppState>() {
+        if st.mutation_lock.try_lock().is_err() {
+            show_main(app);
+            return false;
+        }
+    }
     app.exit(0);
+    true
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) -> Result<(), String> {
+    if try_exit_safely(&app) {
+        Ok(())
+    } else {
+        Err(BUSY_ERR.into())
+    }
 }
 
 /// 提权 worker 的对外入口（main.rs 在 --worker / --ops-worker 模式下调用）
@@ -1023,7 +1061,7 @@ pub fn run() {
                 "booster",
                 WebviewUrl::App("index.html?mode=booster".into()),
             )
-            .title("Cleaner · 内存加速")
+            .title("Cleara · 内存加速")
             .inner_size(372.0, 548.0)
             .decorations(false)
             .resizable(false)
@@ -1058,9 +1096,9 @@ pub fn run() {
             // 安装系统托盘图标：左键呼出内存加速悬浮小窗，右键菜单支持快速整理、打开主界面与退出
             let m_boost = MenuItem::with_id(app, "tray_booster", "打开内存加速", true, None::<&str>);
             let m_trim = MenuItem::with_id(app, "tray_quick_trim", "一键整理后台内存", true, None::<&str>);
-            let m_main = MenuItem::with_id(app, "tray_main", "打开 Cleaner 主窗口", true, None::<&str>);
+            let m_main = MenuItem::with_id(app, "tray_main", "打开 Cleara 主窗口", true, None::<&str>);
             let m_sep = PredefinedMenuItem::separator(app);
-            let m_quit = MenuItem::with_id(app, "tray_quit", "退出 Cleaner", true, None::<&str>);
+            let m_quit = MenuItem::with_id(app, "tray_quit", "退出 Cleara", true, None::<&str>);
             if let (Ok(m_boost), Ok(m_trim), Ok(m_main), Ok(m_sep), Ok(m_quit)) =
                 (m_boost, m_trim, m_main, m_sep, m_quit)
             {
@@ -1070,7 +1108,7 @@ pub fn run() {
                         .menu(&menu)
                         .show_menu_on_left_click(false)
                         .tooltip(format!(
-                            "Cleaner · 内存 {}%（左键打开加速，右键菜单）",
+                            "Cleara · 内存 {}%（左键打开加速，右键菜单）",
                             mem.percent
                         ))
                         .on_menu_event(|app, ev| match ev.id().as_ref() {
@@ -1085,7 +1123,7 @@ pub fn run() {
                                         let rep = booster::run_boost(Some(vec![]), true, false, false);
                                         if let Some(tray) = h.tray_by_id("cleaner-tray") {
                                             let _ = tray.set_tooltip(Some(format!(
-                                                "Cleaner · 内存 {}%（{}）",
+                                                "Cleara · 内存 {}%（{}）",
                                                 rep.after_percent, rep.summary
                                             )));
                                         }
@@ -1095,7 +1133,9 @@ pub fn run() {
                                 }
                             }
                             "tray_main" => show_main(app),
-                            "tray_quit" => app.exit(0),
+                            "tray_quit" => {
+                                let _ = try_exit_safely(app);
+                            }
                             _ => {}
                         })
                         .on_tray_icon_event(|tray, ev| {
@@ -1137,6 +1177,7 @@ pub fn run() {
             detect_agents,
             probe_endpoint,
             get_settings,
+            get_theme,
             settings_path,
             save_settings,
             patch_ui_prefs,

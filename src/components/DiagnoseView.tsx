@@ -65,7 +65,7 @@ function GrowthRow({
         <div className="diag-item-meta">
           <span>当前总计 {entry.sizeText}</span>
           {mode === 'recent' && entry.recent7dBytes >= 10 * 1024 * 1024 ? (
-            <span>近 7 天新写入 {fmtBytes(entry.recent7dBytes)}</span>
+            <span>近 7 天修改占用 {fmtBytes(entry.recent7dBytes)}</span>
           ) : null}
         </div>
       </div>
@@ -76,7 +76,7 @@ function GrowthRow({
             ? fmtSignedBytes(entry.deltaBytes ?? 0)
             : `+${fmtBytes(entry.recent30dBytes)}`}
         </span>
-        <span className="diag-delta-cap">{mode === 'snapshot' ? '净增加' : '近 30 天写入'}</span>
+        <span className="diag-delta-cap">{mode === 'snapshot' ? '净增加' : '近 30 天修改占用'}</span>
         <div className="diag-row-acts">
           {entry.canOpen ? (
             <button type="button" className="mini-glass" onClick={() => onOpen(entry.path)}>
@@ -169,7 +169,7 @@ export function DiagnoseView() {
   const askAboutEntry = (e: DiagnoseEntry) => {
     const extra =
       e.recent30dBytes >= 50 * 1024 * 1024
-        ? `（当前 ${e.sizeText}，近 30 天新写入 ${fmtBytes(e.recent30dBytes)}）`
+        ? `（当前 ${e.sizeText}，近 30 天修改文件占用 ${fmtBytes(e.recent30dBytes)}）`
         : `（当前 ${e.sizeText}）`;
     sendChat(
       `请帮我看看 C 盘里的「${e.name}」（路径：${e.path}）${extra}：为什么这么占空间？里面有没有可以安全删除或迁移的子目录，删了会有什么影响？`,
@@ -279,7 +279,7 @@ export function DiagnoseView() {
       {diagnosing && !diagnose ? (
         <div className="glass-sheet diag-loading">
           <div className="diag-loading-top">
-            <b>正在深入分析 C 盘空间去向与近期写入…</b>
+            <b>正在深入分析 C 盘空间去向与近期修改文件占用…</b>
             <span>{Math.round(progPct)}%</span>
           </div>
           <div className="diag-prog">
@@ -507,7 +507,7 @@ export function DiagnoseView() {
                           <b>{g.name}</b>
                           {g.recent30dBytes >= 150 * 1024 * 1024 ? (
                             <span className="diag-chip">
-                              近 30 天写入 {fmtBytes(g.recent30dBytes)}
+                              近 30 天修改占用 {fmtBytes(g.recent30dBytes)}
                             </span>
                           ) : null}
                           {g.deltaBytes ? (
@@ -656,13 +656,13 @@ export function DiagnoseView() {
                       </span>
                     ) : (
                       <span>
-                        按文件最近修改时间统计，找出 <b>近 30 天写入量最大</b> 的目录（已自动排除系统核心库与静态软件本体）。
+                        按文件最近修改时间统计，找出 <b>近 30 天修改文件占用最大</b> 的目录（已自动排除系统核心库与静态软件本体）。
                       </span>
                     )
                   ) : (
                     <span>
                       已将本次体检存为 <b>第 1 份基准快照</b>；过几天再来点「重新体检」，就能精确对比每个目录净涨了多少。下面先按{' '}
-                      <b>近 30 天新写入</b> 定位当前最活跃的占用来源：
+                      <b>近 30 天修改文件占用</b> 定位当前最活跃的占用来源：
                     </span>
                   )}
                 </div>
@@ -675,7 +675,7 @@ export function DiagnoseView() {
                       value={effectiveGrowthMode}
                       onChange={setGrowthMode}
                       options={[
-                        { value: 'recent', label: '近 30 天写入' },
+                        { value: 'recent', label: '近 30 天修改占用' },
                         { value: 'snapshot', label: '历史快照对比' },
                       ]}
                     />
@@ -720,7 +720,7 @@ export function DiagnoseView() {
                   <b>
                     {effectiveGrowthMode === 'snapshot'
                       ? '相较基准快照，暂无明显净增目录'
-                      : '近 30 天内未发现大幅新增写入目录'}
+                      : '近 30 天内未发现大幅修改占用目录'}
                   </b>
                   <p>
                     {effectiveGrowthMode === 'snapshot'

@@ -213,6 +213,7 @@ export function SettingsPage() {
   const batches = useMemo<BatchGroup[]>(() => {
     const map = new Map<string, BatchGroup>();
     for (const e of journal) {
+      const mode = e.deleteMode || 'permanent';
       const cur = map.get(e.batchId) ?? {
         batchId: e.batchId,
         time: e.time,
@@ -220,9 +221,12 @@ export function SettingsPage() {
         totalFiles: 0,
         totalFailed: 0,
         elevated: e.elevated,
-        deleteMode: e.deleteMode || 'permanent',
+        deleteMode: mode,
         entries: [],
       };
+      if (cur.deleteMode !== mode) {
+        cur.deleteMode = 'mixed';
+      }
       cur.totalBytes += e.bytes;
       cur.totalFiles += e.files;
       cur.totalFailed += e.failed;
@@ -527,7 +531,27 @@ export function SettingsPage() {
                           <input
                             className="finp"
                             value={form.baseUrl}
-                            onChange={(e) => set('baseUrl', e.target.value)}
+                            onChange={(e) => {
+                              const nextUrl = e.target.value;
+                              let hostChanged = false;
+                              try {
+                                const oldOrigin = new URL(form.baseUrl.trim()).origin.toLowerCase();
+                                const newOrigin = new URL(nextUrl.trim()).origin.toLowerCase();
+                                hostChanged = oldOrigin !== newOrigin;
+                              } catch {
+                                /* 用户尚在输入不完整地址时不误清 */
+                              }
+                              setForm((f) => ({
+                                ...f,
+                                baseUrl: nextUrl,
+                                apiKey: hostChanged && f.apiKey ? '' : f.apiKey,
+                              }));
+                              if (hostChanged && form.apiKey) {
+                                setProbe(null);
+                                setProbedModels(null);
+                                toast_('接口域名已变更，为防止密钥误发已自动清空旧 API Key');
+                              }
+                            }}
                             placeholder="例如 https://api.deepseek.com/v1"
                           />
                         </div>
@@ -890,8 +914,20 @@ export function SettingsPage() {
                               </span>
                             </div>
                             <div className="row-btns">
-                              <span className={`tag ${b.deleteMode === 'recycle' ? 'safe' : 'caution'}`}>
-                                {b.deleteMode === 'recycle' ? '回收站' : '彻底删除'}
+                              <span
+                                className={`tag ${
+                                  b.deleteMode === 'recycle'
+                                    ? 'safe'
+                                    : b.deleteMode === 'mixed'
+                                      ? 'suggest'
+                                      : 'caution'
+                                }`}
+                              >
+                                {b.deleteMode === 'recycle'
+                                  ? '回收站'
+                                  : b.deleteMode === 'mixed'
+                                    ? '混合模式'
+                                    : '彻底删除'}
                               </span>
                               <b>{fmtBytes(b.totalBytes)}</b>
                             </div>
@@ -903,6 +939,9 @@ export function SettingsPage() {
                                   <div className="jt">
                                     <b>{e.itemName}</b>
                                     <span>
+                                      {b.deleteMode === 'mixed'
+                                        ? `${e.deleteMode === 'recycle' ? '回收站' : '彻底删除'} · `
+                                        : ''}
                                       {e.files} 文件 · {fmtBytes(e.bytes)}
                                       {e.skipped ? ` · 跳过 ${e.skipped}` : ''}
                                       {e.failed ? ` · 异常 ${e.failed}` : ''}
@@ -926,7 +965,7 @@ export function SettingsPage() {
             {tab === 'about' ? (
               <>
                 <section className="ssec glass-sheet">
-                  <h3>关于 Cleaner</h3>
+                  <h3>关于 Cleara</h3>
                   <div className="kv">
                     <span>版本</span>
                     <b>0.4.0</b>
